@@ -19,12 +19,12 @@ class FingerprintIndex:
         self.table: Dict[int, List[Tuple[Any, int]]] = defaultdict(list)
         self.song_metadata: Dict[Any, dict] = {}
 
-    def add_song(self, song_id: Any, hashes: List[Tuple[int, int]], metadata: Optional[dict] = None) -> None:
+    def add_song(self, song_id: int, hashes: List[Tuple[int, int]], metadata: Optional[dict] = None) -> None:
         """
         Add a song's fingerprints to the inverted index.
 
         Param
-            song_id : Any
+            song_id : int
             hashes : List[Tuple[int, int]] (list of (hash_value, t1) pairs)
             metadata : Optional[dict], default=None
         """

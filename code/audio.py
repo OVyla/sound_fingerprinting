@@ -57,7 +57,7 @@ def slice_audio(audio: np.ndarray, sr: int, start_sec: float, duration_sec: floa
 
 
 
-def add_noise(audio: np.ndarray, snr_db: float, noise_type: str = "white", seed: Optional[int] = None, noise_audio: Optional[np.ndarray] = None,) -> np.ndarray:
+def add_noise(audio: np.ndarray, snr_db: float, noise_type: str = "white_noise", seed: Optional[int] = None, noise_audio: Optional[np.ndarray] = None,) -> np.ndarray:
     """
     Add noise to an audio signal at a specified Signal-to-Noise Ratio (SNR).
 
@@ -65,7 +65,7 @@ def add_noise(audio: np.ndarray, snr_db: float, noise_type: str = "white", seed:
         audio : np.ndarray (clean signal audio)    
         snr_db : float (target SNR in db)
         
-        noise_type : str, default="white" (Type of noise: "white", "ambient", or "speech")
+        noise_type : str, default="white_noise" (Type of noise: "white", "ambient", or "speech")
         seed : Optional[int], default=None (random seed for reproducible noise generation or offset selection)
         noise_audio : Optional[np.ndarray], default=None (background noise track to mix if noise_type is "ambient" or "speech")
 
@@ -82,7 +82,7 @@ def add_noise(audio: np.ndarray, snr_db: float, noise_type: str = "white", seed:
 
 
 
-    if noise_type == "white":
+    if noise_type == "white_noise":
         noise = rng.standard_normal(len(audio))
     else:
         if noise_audio is None:
@@ -129,7 +129,7 @@ if __name__ == "__main__":
     print(f"Trimmed audio 5 sec length: {audio5.size}")
     print(f"Trimmed audio 10 sec length: {audio10.size}")
 
-    audio_noise = add_noise(audio, 10.0, "white")
+    audio_noise = add_noise(audio, 10.0, "white_noise")
     sd.play(audio_noise, sr)
     sd.wait()
 
