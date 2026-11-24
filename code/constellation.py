@@ -47,15 +47,18 @@ def compute_spectrogram(audio: np.ndarray, sr: int = 8000, n_fft: int = 1024, ho
     return spectrogram, frequencies, times
 
 
-def extract_peaks(spectrogram: np.ndarray, neighborhood_size: Tuple[int, int] = (20, 20), amp_min_percentile: float = 75.0, peaks_per_sec: Optional[float] = None, sr: int = 8000, n_fft: int = 1024, hop_length: int = 512) -> List[Tuple[int, int]]:
+def extract_peaks(spectrogram: np.ndarray, neighborhood_size: Tuple[int, int] = (20, 20), amp_min_db: Optional[float] = -60.0, peaks_per_sec: Optional[float] = None, sr: int = 8000, n_fft: int = 1024, hop_length: int = 512) -> List[Tuple[int, int]]:
     """
     Extract energy peaks from a spectrogram using a maximum filter.
 
     Param:
         spectrogram : np.ndarray (spectrogram of shape (n_freq_bins, n_time_frames))
         neighborhood_size : Tuple[int, int], default=(20, 20) (size for the local maximum filter)
-        amp_min_percentile : float, default=75.0 (minimum amplitude threshold percentile to suppress low-energy noise peaks)
-        peaks_per_sec : Optional[int], default=None (density control)
+        amp_min_db : Optional[float], default=-60.0 (absolute minimum amplitude threshold in dB to reject digital silence and near-silence)
+        peaks_per_sec : Optional[float], default=None (density control quota per second across all bands)
+        sr : int, default=8000 (sampling rate in Hz)
+        n_fft : int, default=1024 (FFT window size)
+        hop_length : int, default=512 (number of audio samples between STFT columns)
 
     Ret:
         peaks : List[Tuple[int, int]] (List of (freq_idx, time_idx) coordinates)
@@ -80,16 +83,14 @@ def extract_peaks(spectrogram: np.ndarray, neighborhood_size: Tuple[int, int] = 
 
         local_max = maximum_filter(sub_spec, neighborhood_size)
         is_local_max = (sub_spec == local_max)
+        if amp_min_db is not None:
+            is_local_max = is_local_max & (sub_spec >= amp_min_db)
 
         kept_f, kept_t = [], []
         for t_start in range(0, n_frames, frames_per_sec):
-            sub_win = sub_spec[:, t_start : t_start + frames_per_sec]
-            if sub_win.size == 0:
+            win_mask = is_local_max[:, t_start : t_start + frames_per_sec]
+            if win_mask.size == 0:
                 continue
-
-            # Llindar local a la finestra (no depèn de la durada total de l'àudio)
-            threshold = np.percentile(sub_win, amp_min_percentile)
-            win_mask = is_local_max[:, t_start : t_start + frames_per_sec] & (sub_win >= threshold)
 
             w_f, w_t = np.where(win_mask)
             w_t = w_t + t_start  # Recuperar índex temporal global

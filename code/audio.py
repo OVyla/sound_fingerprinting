@@ -3,7 +3,11 @@ from typing import Tuple, Optional
 import numpy as np
 import soundfile as sf
 import soxr
-import sounddevice as sd
+try:
+    import sounddevice as sd
+except Exception:
+    sd = None
+
 
 
 DEFAULT_SAMPLE_RATE: int = 8000

@@ -31,7 +31,7 @@ CONFIG = {
     "n_fft": 1024,
     "hop_length": 512,
     "neighborhood_size": (20, 20),
-    "amp_min_percentile": 75.0,
+    "amp_min_db": -60.0,
     "peaks_per_sec": 15.0,
     
     "fan_out": 5,
@@ -54,7 +54,7 @@ def audio_hash(audio, sr, config):
     peaks = extract_peaks(
         spectrogram, 
         neighborhood_size=config["neighborhood_size"], 
-        amp_min_percentile=config["amp_min_percentile"], 
+        amp_min_db=config["amp_min_db"], 
         peaks_per_sec=config["peaks_per_sec"],
         sr=sr, 
         n_fft=config["n_fft"], 
