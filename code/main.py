@@ -41,6 +41,7 @@ CONFIG = {
     "df_max": None,
     "bits_f": 9,
     "bits_dt": 6,
+    "quant_bits_f": 9,
 }
 
 
@@ -69,7 +70,8 @@ def audio_hash(audio, sr, config):
         dt_max=config["dt_max"],
         df_max=config["df_max"],
         bits_f=config["bits_f"],
-        bits_dt=config["bits_dt"]
+        bits_dt=config["bits_dt"],
+        k=config["quant_bits_f"],
     )
 
     return hashes, len(peaks)

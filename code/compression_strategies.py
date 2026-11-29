@@ -14,9 +14,16 @@ import numpy as np
 from index import FingerprintIndex
 
 
-def quantize_frequency_bin(freq_bin: int, num_bits_kept: int, original_bits: int = 10) -> int:
+def quantize_frequency_bin(freq_bin: int, num_bits_kept: int, original_bits: int = 9) -> int:
     """
-    Apply coarser frequency quantization by discarding low-order frequency bits.
+    Quantizes a frequency bin by keeping the `num_bits_kept` most significant bits.
+
+    Precondition:
+        0 <= freq_bin < (1 << original_bits). Not checked at runtime for
+        performance, as this function is called millions of times. If `freq_bin`
+        exceeds this range (e.g., 512 with original_bits=9), the output will
+        overflow `num_bits_kept` bits (returning >= 2^num_bits_kept).
+    
 
     Parameters
     ----------
@@ -24,7 +31,7 @@ def quantize_frequency_bin(freq_bin: int, num_bits_kept: int, original_bits: int
         Original frequency bin index.
     num_bits_kept : int
         Number of most significant bits to keep (e.g., 6 or 8 instead of 10).
-    original_bits : int, default=10
+    original_bits : int, default=9
         Original bit allocation for frequency.
 
     Returns
@@ -32,8 +39,15 @@ def quantize_frequency_bin(freq_bin: int, num_bits_kept: int, original_bits: int
     quantized_bin : int
         Coarser frequency bin representation.
     """
-    # TODO: Shift right or mask to keep only num_bits_kept most significant bits
-    raise NotImplementedError("TODO: Implement quantize_frequency_bin in compression.py")
+    if num_bits_kept <= 0 or num_bits_kept > original_bits:
+        raise ValueError(f"num_bits_kept ({num_bits_kept}) must be >= 1 anmd <= than {original_bits}.")
+    
+    bits_to_discard = original_bits - num_bits_kept
+
+    if bits_to_discard == 0:
+        return freq_bin
+        
+    return freq_bin >> bits_to_discard
 
 
 class CompactArrayIndex:
@@ -135,3 +149,13 @@ class CompactArrayIndex:
         # TODO: Load using np.load
         raise NotImplementedError("TODO: Implement load in compression.py")
 
+
+
+
+if __name__ == "__main__":
+    tests = [(100, 9, 100), (100, 6, 12), (103, 6, 12), (104, 6, 13), (164, 6, 20), (511, 6, 63), (511, 4, 15), (12, 4, 0),]
+
+    for freq_bin, k, expected in tests:
+        result = quantize_frequency_bin(freq_bin, k, original_bits=9)
+        print(result)
+        assert result == expected, f"({freq_bin}, {k}): {expected}, {result}"
