@@ -267,15 +267,15 @@ def compute_metrics(
     metrics : Dict[str, float]
         Dictionary containing 'accuracy', 'false_positive_rate', 'mean_latency_ms'.
     """
-    in_db = [p for p in predictions if p["ground_truth_id"] is not None]
-    out_db = [p for p in predictions if p["ground_truth_id"] is None]
+    in_db = [p for p in predictions if pd.notna(p["ground_truth_id"])]
+    out_db = [p for p in predictions if pd.isna(p["ground_truth_id"])]
 
     accuracy = (
         sum(p["predicted_id"] == p["ground_truth_id"] for p in in_db) / len(in_db)
         if in_db else 0.0
     )
     fpr = (
-        sum(p["predicted_id"] is not None for p in out_db) / len(out_db)
+        sum(pd.notna(p["predicted_id"]) for p in out_db) / len(out_db)
         if out_db else 0.0
     )
     mean_latency = float(np.mean([p["latency_ms"] for p in predictions])) if predictions else 0.0

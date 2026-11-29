@@ -17,6 +17,7 @@ import time
 import gc
 from datetime import datetime
 import json
+import random
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -77,17 +78,18 @@ def audio_hash(audio, sr, config):
 def main():
     print("1 - Compute index")
     split_path = QUERIES_DIR / "dataset_split.json"
-    queries_path = QUERIES_DIR / "eval_queries_dev.json"
+    queries_path = QUERIES_DIR / "eval_queries.json"
 
     splits = create_or_load_dataset_split(FMA_SMALL, split_path, n_in_db=7000, random_seed=42)
 
-    N_QUERY_SONGS = 100
-    N_INDEX = 1000  # Canvia a 7000 per indexar tot el conjunt in_db
+    N_QUERY_SONGS = 500
+    N_INDEX = 7000
+    EVAL_SPLIT = "dev"  # Canvia a "test" només per a l'avaluació final
 
     if not queries_path.exists():
         generate_query_samples(
-            in_db_ids=splits["in_db"][:N_QUERY_SONGS],
-            out_of_db_ids=splits["out_of_db"][:N_QUERY_SONGS],
+            in_db_ids=random.Random(42).sample(splits["in_db"], N_QUERY_SONGS),
+            out_of_db_ids=random.Random(42).sample(splits["out_of_db"], N_QUERY_SONGS),
             fma_dir=FMA_SMALL,
             save_path=queries_path,
         )
@@ -197,21 +199,34 @@ def main():
 
     print(f"\nSAVED AT: {report_path}\n\n\n")
 
-    print("\nVERIFICATION (20 queries from eval_queries_dev.json)")
+    print(f"\nEVALUATION ({EVAL_SPLIT})")
     with open(queries_path, "r", encoding="utf-8") as f:
         all_queries = json.load(f)
 
     matcher = AudioMatcher(min_score_threshold=10)
     df_test = evaluate_queries(
-        query_specs=all_queries[:20],
+        query_specs=[q for q in all_queries if q["split"] == EVAL_SPLIT],
         fma_dir=FMA_SMALL,
         index=index,
         matcher=matcher,
         hash_fn=audio_hash,
         config=CONFIG,
+        save_csv_path=report_path.with_name(f"{report_path.stem}_{EVAL_SPLIT}.csv"),
     )
     print(df_test[["query_id", "ground_truth_id", "predicted_id", "score", "duration_sec", "condition", "snr_db", "latency_ms"]])
-    print("Metrics (20 queries):", compute_metrics(df_test.to_dict("records")))
+    report_data["evaluation"] = {
+        "split": EVAL_SPLIT,
+        "min_score_threshold": matcher.min_score_threshold,
+        "overall": compute_metrics(df_test.to_dict("records")),
+        "by_condition": {
+            f"{dur:g}s_{cond}" + ("" if cond == "clean" else f"_{snr:g}dB"): compute_metrics(group.to_dict("records"))
+            for (dur, cond, snr), group in df_test.groupby(["duration_sec", "condition", "snr_db"], dropna=False)
+        },
+    }
+    print(json.dumps(report_data["evaluation"], indent=4))
+
+    with open(report_path, "w", encoding="utf-8") as f:
+        json.dump(report_data, f, indent=4)
 
         
 if __name__ == "__main__":
