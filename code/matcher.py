@@ -66,7 +66,6 @@ class AudioMatcher:
             best_offsets[song_id] = best_dt
 
 
-
         ranked = sorted(all_scores.items(), key=lambda x: x[1], reverse=True)  # 3
         top_song_id, top_score = ranked[0]
         second_score = ranked[1][1] if len(ranked) > 1 else 0

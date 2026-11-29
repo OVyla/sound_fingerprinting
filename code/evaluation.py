@@ -17,12 +17,9 @@ def get_fma_path(fma_dir: Path, song_id: str) -> Path:
     """Reconstrueix la ruta d'una pista FMA a partir del seu song_id (ex. '000002' -> fma_dir/000/000002.mp3)."""
     return fma_dir / song_id[:3] / f"{song_id}.mp3"
 
-def create_or_load_dataset_split(
-    fma_dir: Path,
-    split_path: Path,
-    n_in_db: int = 7000,
-    random_seed: int = 42,
-) -> Dict[str, List[str]]:
+def create_or_load_dataset_split(fma_dir: Path, split_path: Path, n_in_db: int = 7000, random_seed: int = 42) -> Dict[str, List[str]]:
+
+    
     if split_path.exists():
         with open(split_path, "r", encoding="utf-8") as f:
             data = json.load(f)

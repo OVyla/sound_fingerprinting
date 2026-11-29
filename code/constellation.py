@@ -149,18 +149,47 @@ def plot_constellation(spectrogram: np.ndarray, times: np.ndarray, freqs: np.nda
 
 
 
-
 if __name__ == "__main__":
+    from pathlib import Path
+    from audio import slice_audio
+
     print("constellation.py")
 
-    audio, sr = load_audio("/home/oriol/Documents/Computer_based_sound_production_lab/sound_fingerprinting/data/raw/fma_small/000/000002.mp3")
+    ROOT = Path(__file__).resolve().parent.parent
+    OUT = ROOT / "output" / "figures"
+    OUT.mkdir(parents=True, exist_ok=True)
 
+    audio, sr = load_audio(ROOT / "data/raw/fma_small/000/000002.mp3")
+    audio = slice_audio(audio, sr, start_sec=5.0, duration_sec=10.0)
 
-    spectrogram, freqs, times = compute_spectrogram(audio, sr)
+    spectrogram, freqs, times = compute_spectrogram(audio, sr, n_fft=1024, hop_length=512)
+    peaks = extract_peaks(spectrogram, neighborhood_size=(20, 20), amp_min_db=-60.0,
+                          peaks_per_sec=15.0, sr=sr, n_fft=1024, hop_length=512)
+    print(f"Peaks: {len(peaks)} in 10 s")
 
-    peaks = extract_peaks(spectrogram, peaks_per_sec=50)
-    print(f"Peaks: {len(peaks)}")
+    fig, ax = plt.subplots(figsize=(3.5, 2.3))
 
+    # Espectrograma amb més contrast i eix de freqüència logarítmic
+    vmin, vmax = np.percentile(spectrogram, [5, 99.5])
+    ax.pcolormesh(times, freqs, spectrogram, shading="auto", cmap="Greys",
+                  vmin=vmin, vmax=vmax, rasterized=True)
+    ax.set_yscale("log")
+    ax.set_ylim(80, 4000)
+    ax.set_yticks([100, 250, 500, 1000, 2000, 4000])
+    ax.set_yticklabels(["100", "250", "500", "1k", "2k", "4k"])
+    ax.minorticks_off()
 
-    plot_constellation(spectrogram, times, freqs, peaks)
+    # Pics
+    f_idx, t_idx = zip(*peaks)
+    ax.scatter(times[list(t_idx)], freqs[list(f_idx)], c="red", s=6, marker="x", linewidths=0.6)
 
+    # Vores de les bandes
+    for edge in [100, 250, 500, 1000, 2000]:
+        ax.axhline(edge, color="tab:blue", ls="--", lw=0.6)
+
+    ax.set_xlabel("Time (s)", fontsize=8)
+    ax.set_ylabel("Frequency (Hz)", fontsize=8)
+    ax.tick_params(labelsize=7)
+    fig.tight_layout()
+    fig.savefig(OUT / "constellation.pdf", dpi=300)
+    print(f"Saved: {OUT / 'constellation.pdf'}")
