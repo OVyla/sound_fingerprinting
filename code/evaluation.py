@@ -217,7 +217,9 @@ def evaluate_queries(
 
         t0 = time.perf_counter()
         q_hashes, _ = hash_fn(segment, cached_sr, config)
+        t_match = time.perf_counter()
         res = matcher.match(q_hashes, index)
+        match_latency_ms = (time.perf_counter() - t_match) * 1000.0
         latency_ms = (time.perf_counter() - t0) * 1000.0
 
         # 2. Mateix format string ('000002') a l'índex, consultes i resultats
@@ -238,6 +240,7 @@ def evaluate_queries(
             "condition": q["condition"],
             "snr_db": q["snr_db"],
             "latency_ms": round(latency_ms, 3),
+            "match_latency_ms": round(match_latency_ms, 3),
         })
 
     df = pd.DataFrame(records)
@@ -279,11 +282,13 @@ def compute_metrics(
         if out_db else 0.0
     )
     mean_latency = float(np.mean([p["latency_ms"] for p in predictions])) if predictions else 0.0
+    mean_match_latency = float(np.mean([p["match_latency_ms"] for p in predictions])) if predictions else 0.0
 
     return {
         "accuracy": accuracy,
         "false_positive_rate": fpr,
         "mean_latency_ms": mean_latency,
+        "mean_match_latency_ms": mean_match_latency,
     }
 
 

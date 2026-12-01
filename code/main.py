@@ -87,8 +87,9 @@ def audio_hash(audio, sr, config):
     return hashes, len(peaks)
 
 
-def main(n_index: int = 7000):
-    print("1 - Compute index")
+def main(n_index: int = 7000, k: int = 9):
+    CONFIG["quant_bits_f"] = k
+    print(f"1 - Compute index (k={k})")
     split_path = QUERIES_DIR / "dataset_split.json"
     queries_path = QUERIES_DIR / "eval_queries.json"
 
@@ -201,6 +202,8 @@ def main(n_index: int = 7000):
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     n = len(list(REPORTS_DIR.glob("output_*.json"))) + 1
+    while (REPORTS_DIR / f"output_{n}.json").exists():
+        n += 1
     report_path = REPORTS_DIR / f"output_{n}.json"
 
     report_data = {
@@ -263,4 +266,5 @@ def main(n_index: int = 7000):
 
         
 if __name__ == "__main__":
-    main()
+    for k in (9, 8, 7, 6, 5, 4):
+        main(k=k)

@@ -47,6 +47,8 @@ data/queries/*
 !data/queries/.gitkeep
 data/indices/*
 !data/indices/.gitkeep
+data/peaks/*
+!data/peaks/.gitkeep
 
 # Output Figures and Reports
 #output/figures/*
