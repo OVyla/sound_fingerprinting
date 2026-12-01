@@ -17,6 +17,7 @@ import time
 import gc
 from datetime import datetime
 import json
+import pickle
 import random
 
 
@@ -24,6 +25,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 AUDIO_DIR = PROJECT_ROOT / "data" 
 FMA_SMALL = AUDIO_DIR / "raw" / "fma_small"
 INDICES_DIR = AUDIO_DIR / "indices"
+PEAKS_DIR = AUDIO_DIR / "peaks"
 REPORTS_DIR = PROJECT_ROOT / "output" / "reports"
 QUERIES_DIR = AUDIO_DIR / "queries"
 
@@ -45,7 +47,7 @@ CONFIG = {
 }
 
 
-def audio_hash(audio, sr, config):
+def audio_peaks(audio, sr, config):
     spectrogram, _, _ = compute_spectrogram(
         audio, 
         sr, 
@@ -63,7 +65,11 @@ def audio_hash(audio, sr, config):
         hop_length=config["hop_length"]
     )
 
-    hashes = generate_hashes(
+    return peaks
+
+
+def peaks_to_hashes(peaks, config):
+    return generate_hashes(
         peaks=peaks,
         fan_out=config["fan_out"],
         dt_min=config["dt_min"],
@@ -74,10 +80,14 @@ def audio_hash(audio, sr, config):
         k=config["quant_bits_f"],
     )
 
+
+def audio_hash(audio, sr, config):
+    peaks = audio_peaks(audio, sr, config)
+    hashes = peaks_to_hashes(peaks, config)
     return hashes, len(peaks)
 
 
-def main():
+def main(n_index: int = 7000):
     print("1 - Compute index")
     split_path = QUERIES_DIR / "dataset_split.json"
     queries_path = QUERIES_DIR / "eval_queries.json"
@@ -85,7 +95,7 @@ def main():
     splits = create_or_load_dataset_split(FMA_SMALL, split_path, n_in_db=7000, random_seed=42)
 
     N_QUERY_SONGS = 500
-    N_INDEX = 7000
+    N_INDEX = n_index
     EVAL_SPLIT = "dev"  # Canvia a "test" només per a l'avaluació final
 
     if not queries_path.exists():
@@ -98,27 +108,48 @@ def main():
 
     audio_files = [get_fma_path(FMA_SMALL, sid) for sid in splits["in_db"][:N_INDEX]]
 
+    nh_f, nh_t = CONFIG["neighborhood_size"]
+    peaks_cache_path = PEAKS_DIR / (
+        f"peaks_n{len(audio_files)}_fft{CONFIG['n_fft']}_hop{CONFIG['hop_length']}"
+        f"_nh{nh_f}x{nh_t}_amp{CONFIG['amp_min_db']}_pps{CONFIG['peaks_per_sec']}.pkl"
+    )
+
+    if peaks_cache_path.exists():
+        with open(peaks_cache_path, "rb") as f:
+            extracted_peaks, failed_files = pickle.load(f)
+        total_duration_sec = sum(dur for _, _, dur in extracted_peaks)
+        print(f"Loaded peaks cache: {peaks_cache_path} ({len(extracted_peaks)} songs)")
+    else:
+        failed_files = []
+        total_duration_sec = 0.0
+        extracted_peaks = []
+
+        for file in audio_files:
+            try:
+                audio, sr = load_audio(str(file))
+                duration_sec = len(audio) / sr
+                peaks = audio_peaks(audio, sr, CONFIG)
+                extracted_peaks.append((file.stem, peaks, duration_sec))
+                total_duration_sec += duration_sec
+                print(f"{file.name} -> pics: {len(peaks)}")
+
+            except Exception as e:
+                failed_files.append((file.name, str(e)))
+                print(f"[ERROR] {file.name}: {e}")
+
+        PEAKS_DIR.mkdir(parents=True, exist_ok=True)
+        with open(peaks_cache_path, "wb") as f:
+            pickle.dump((extracted_peaks, failed_files), f)
+        print(f"Saved peaks cache: {peaks_cache_path} ({len(extracted_peaks)} songs)")
+
+    # Measure hashing + index construction (excludes MP3 loading / spectrogram cache)
     t_start = time.perf_counter()
 
-    failed_files = []
-    total_duration_sec = 0.0
-    extracted_data = []
-
-    
-
-    for file in audio_files:
-        try:
-            audio, sr = load_audio(str(file))
-            duration_sec = len(audio) / sr
-            hashes, num_peaks = audio_hash(audio, sr, CONFIG)
-            extracted_data.append((file.stem, hashes, duration_sec))
-            total_duration_sec += duration_sec
-            print(f"{file.name} -> pics: {num_peaks} | hashes: {len(hashes)}")
-            
-        except Exception as e:
-            failed_files.append((file.name, str(e)))
-            print(f"[ERROR] {file.name}: {e}")
-
+    extracted_data = [
+        (track_name, peaks_to_hashes(peaks, CONFIG), duration_sec)
+        for track_name, peaks, duration_sec in extracted_peaks
+    ]
+    del extracted_peaks
     gc.collect()
 
     # Fase 2: Construcció de l'índex aïllada amb tracemalloc
