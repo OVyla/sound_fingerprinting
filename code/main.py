@@ -87,9 +87,17 @@ def audio_hash(audio, sr, config):
     return hashes, len(peaks)
 
 
-def main(n_index: int = 7000, k: int = 9):
+def main(
+    n_index: int = 7000,
+    k: int = 9,
+    fan_out: int = 5,
+    peaks_per_sec: float = 15.0,
+    experiment: str = "baseline",
+):
     CONFIG["quant_bits_f"] = k
-    print(f"1 - Compute index (k={k})")
+    CONFIG["fan_out"] = fan_out
+    CONFIG["peaks_per_sec"] = float(peaks_per_sec)
+    print(f"1 - Compute index (experiment={experiment}, k={k}, fan_out={fan_out}, peaks_per_sec={CONFIG['peaks_per_sec']})")
     split_path = QUERIES_DIR / "dataset_split.json"
     queries_path = QUERIES_DIR / "eval_queries.json"
 
@@ -150,6 +158,7 @@ def main(n_index: int = 7000, k: int = 9):
         (track_name, peaks_to_hashes(peaks, CONFIG), duration_sec)
         for track_name, peaks, duration_sec in extracted_peaks
     ]
+    total_peaks = sum(len(peaks) for _, peaks, _ in extracted_peaks)
     del extracted_peaks
     gc.collect()
 
@@ -175,6 +184,11 @@ def main(n_index: int = 7000, k: int = 9):
 
     unique_keys = len(index.table)
     total_postings = sum(len(postings) for postings in index.table.values())
+
+    real_peaks_per_sec = total_peaks / total_duration_sec
+    hashes_per_sec = total_postings / total_duration_sec
+    avg_fan_out = total_postings / total_peaks
+    avg_postings_per_key = total_postings / unique_keys
 
     print(f"\n\ndisc_memory: {disc_memory}")
     print(f"idx_memory: {idx_memory}\n")
@@ -202,12 +216,13 @@ def main(n_index: int = 7000, k: int = 9):
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     n = len(list(REPORTS_DIR.glob("output_*.json"))) + 1
-    while (REPORTS_DIR / f"output_{n}.json").exists():
+    while (REPORTS_DIR / f"output_{n}_{experiment}.json").exists():
         n += 1
-    report_path = REPORTS_DIR / f"output_{n}.json"
+    report_path = REPORTS_DIR / f"output_{n}_{experiment}.json"
 
     report_data = {
         "timestamp": timestamp,
+        "experiment": experiment,
         "config": CONFIG,
         "dataset": {
             "songs_indexed": len(audio_files) - len(failed_files),
@@ -227,6 +242,10 @@ def main(n_index: int = 7000, k: int = 9):
             "disk_mb_per_hour": round(disk_mb_per_hour, 2),
             "mem_bytes_per_posting": round(mem_bytes_per_posting, 2),
             "mem_mb_per_hour": round(mem_mb_per_hour, 2),
+            "real_peaks_per_sec": round(real_peaks_per_sec, 2),
+            "hashes_per_sec": round(hashes_per_sec, 2),
+            "avg_fan_out": round(avg_fan_out, 2),
+            "avg_postings_per_key": round(avg_postings_per_key, 2),
         }
     }
 
@@ -266,5 +285,18 @@ def main(n_index: int = 7000, k: int = 9):
 
         
 if __name__ == "__main__":
-    for k in (9, 8, 7, 6, 5, 4):
-        main(k=k)
+    experiments = [
+        # Baseline 
+        (5, 15.0, "baseline"),
+        # A: fan_out (peaks_per_sec=15.0, k=9)
+        (1, 15.0, "fan_out"),
+        (2, 15.0, "fan_out"),
+        (3, 15.0, "fan_out"),
+        (8, 15.0, "fan_out"),
+        # B: peaks_per_sec (fan_out=5, k=9)
+        (5, 5.0, "peaks_per_sec"),
+        (5, 10.0, "peaks_per_sec"),
+        (5, 20.0, "peaks_per_sec"),
+    ]
+    for fan_out, peaks_per_sec, experiment in experiments:
+        main(fan_out=fan_out, peaks_per_sec=peaks_per_sec, experiment=experiment)
