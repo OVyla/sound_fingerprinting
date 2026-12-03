@@ -1,24 +1,11 @@
 import json
 from pathlib import Path
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPORTS_DIR = PROJECT_ROOT / "output" / "reports"
 FIGURES_DIR = PROJECT_ROOT / "output" / "figures"
-
-
-def load_runs():
-    by_k = {}
-    for json_path in sorted(REPORTS_DIR.glob("output_*.json")):
-        data = json.loads(json_path.read_text(encoding="utf-8"))
-        k = data.get("config", {}).get("quant_bits_f")
-        csv_path = json_path.with_name(f"{json_path.stem}_dev.csv")
-        if k is None or not csv_path.exists():
-            continue
-        by_k[int(k)] = (data, csv_path)
-    return [by_k[k] for k in sorted(by_k.keys(), reverse=True)]
 
 
 def metrics_at_max_fpr(df: pd.DataFrame, max_fpr: float = 0.01):
@@ -34,15 +21,27 @@ def metrics_at_max_fpr(df: pd.DataFrame, max_fpr: float = 0.01):
     return max_score + 1, 0.0, 0.0
 
 
-def main():
-    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-    runs = load_runs()
-
-    rows = []
+def load_all_runs(min_songs: int = 7000):
+    records = []
     out_scores_by_k = {}
 
-    for data, csv_path in runs:
-        k = int(data["config"]["quant_bits_f"])
+    for json_path in sorted(REPORTS_DIR.rglob("output_*.json")):
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+        songs_indexed = data.get("dataset", {}).get("songs_indexed", 0)
+        cfg = data.get("config", {})
+        k = cfg.get("quant_bits_f")
+        csv_path = json_path.with_name(f"{json_path.stem}_dev.csv")
+
+        if songs_indexed < min_songs or k is None or not csv_path.exists():
+            continue
+
+        k = int(k)
+        fan_out = int(cfg.get("fan_out", 5))
+        pps = float(cfg.get("peaks_per_sec", 15.0))
+        exp = data.get("experiment")
+        if exp is None:
+            exp = "quantization"
+
         m = data["metrics"]
         ev = data["evaluation"]["overall"]
 
@@ -50,15 +49,26 @@ def main():
             csv_path,
             dtype={"ground_truth_id": str, "predicted_id": str, "top_candidate_id": str},
         )
-        out_scores_by_k[k] = df.loc[df["ground_truth_id"].isna(), "score"].to_numpy()
         thresh_1pct, fpr_1pct, acc_1pct = metrics_at_max_fpr(df, max_fpr=0.01)
 
-        rows.append({
+        if exp == "quantization":
+            out_scores_by_k[k] = df.loc[df["ground_truth_id"].isna(), "score"].to_numpy()
+
+        records.append({
+            "file": json_path.name,
+            "experiment": exp,
             "k": k,
+            "fan_out": fan_out,
+            "peaks_per_sec": pps,
             "unique_keys": m["unique_keys"],
+            "total_postings": m["total_postings"],
             "mem_mb": m["mem_size_mb"],
             "disk_mb": m["disk_size_mb"],
             "ram_mb": m["ram_mb"],
+            "real_peaks_per_sec": m.get("real_peaks_per_sec"),
+            "hashes_per_sec": m.get("hashes_per_sec"),
+            "avg_fan_out": m.get("avg_fan_out"),
+            "avg_postings_per_key": m.get("avg_postings_per_key"),
             "match_ms": ev["mean_match_latency_ms"],
             "acc_pct": ev["accuracy"] * 100.0,
             "fpr_pct": ev["false_positive_rate"] * 100.0,
@@ -67,24 +77,134 @@ def main():
             "fpr_1pct_pct": fpr_1pct * 100.0,
         })
 
-    summary = pd.DataFrame(rows)
+    return pd.DataFrame(records), out_scores_by_k
 
-    print("\n=== TAULA 1: Resum general (llindar fix score >= 10) ===")
-    print(summary[["k", "unique_keys", "mem_mb", "disk_mb", "match_ms", "acc_pct", "fpr_pct"]].to_string(
-        index=False,
-        float_format=lambda x: f"{x:.2f}",
-    ))
 
-    print("\n=== TAULA 2: Rendiment amb FPR <= 1% ===")
-    print(summary[["k", "mem_mb", "disk_mb", "thresh_1pct", "acc_1pct_pct", "fpr_1pct_pct"]].to_string(
-        index=False,
-        float_format=lambda x: f"{x:.2f}",
-    ))
+def build_curve(df: pd.DataFrame, experiment: str, param_col: str, ascending: bool = True) -> pd.DataFrame:
+    sub = df[df["experiment"].isin([experiment, "baseline"])].copy()
+    # Keep latest run if baseline appears both in Strat1 (k=9) and output_3_baseline
+    sub = sub.sort_values("file").drop_duplicates(subset=[param_col], keep="last")
+    return sub.sort_values(param_col, ascending=ascending).reset_index(drop=True)
 
-    # 1) Figure: Index Size (MB) vs Accuracy at FPR <= 1%
+
+def print_strategy_tables(title: str, df_curve: pd.DataFrame, param_col: str):
+    print(f"\n==================== {title} ====================")
+    cols1 = [param_col, "unique_keys", "mem_mb", "disk_mb", "match_ms", "acc_pct", "fpr_pct"]
+    print("Taula 1 (llindar fix score >= 10):")
+    print(df_curve[cols1].to_string(index=False, float_format=lambda x: f"{x:.2f}"))
+
+    cols2 = [param_col, "mem_mb", "disk_mb", "thresh_1pct", "acc_1pct_pct", "fpr_1pct_pct"]
+    if df_curve["real_peaks_per_sec"].notna().any():
+        cols2 += ["real_peaks_per_sec", "hashes_per_sec", "avg_fan_out"]
+    print("\nTaula 2 (FPR <= 1%):")
+    print(df_curve[cols2].to_string(index=False, float_format=lambda x: f"{x:.2f}"))
+
+
+def plot_combined_key_figure(df_quant: pd.DataFrame, df_fo: pd.DataFrame, df_pps: pd.DataFrame):
+    fig, ax = plt.subplots(figsize=(8.5, 5.5))
+
+    # 1) Quantization (k)
+    ax.plot(
+        df_quant["mem_mb"],
+        df_quant["acc_1pct_pct"],
+        marker="o",
+        linewidth=2,
+        label="Estratègia 1: Quantització freqüència (k)",
+    )
+    for _, r in df_quant.iterrows():
+        if int(r["k"]) == 9:
+            continue
+        ax.annotate(
+            f"k={int(r['k'])}",
+            (r["mem_mb"], r["acc_1pct_pct"]),
+            textcoords="offset points",
+            xytext=(6, -10),
+            fontsize=8.5,
+        )
+
+    # 2) Fan-out (F)
+    ax.plot(
+        df_fo["mem_mb"],
+        df_fo["acc_1pct_pct"],
+        marker="s",
+        linewidth=2,
+        label="Estratègia 2a: Fan-out (F)",
+    )
+    for _, r in df_fo.iterrows():
+        if int(r["fan_out"]) == 5:
+            continue
+        offset = (6, 5) if int(r["fan_out"]) != 8 else (-28, -12)
+        ax.annotate(
+            f"F={int(r['fan_out'])}",
+            (r["mem_mb"], r["acc_1pct_pct"]),
+            textcoords="offset points",
+            xytext=offset,
+            fontsize=8.5,
+        )
+
+    # 3) Peak density (pps)
+    ax.plot(
+        df_pps["mem_mb"],
+        df_pps["acc_1pct_pct"],
+        marker="^",
+        linewidth=2,
+        label="Estratègia 2b: Densitat de pics (pps)",
+    )
+    pps_offsets = {5.0: (6, 5), 10.0: (-18, 8), 20.0: (6, -4)}
+    for _, r in df_pps.iterrows():
+        pps_val = float(r["peaks_per_sec"])
+        if pps_val == 15.0:
+            continue
+        ax.annotate(
+            f"pps={int(pps_val)}",
+            (r["mem_mb"], r["acc_1pct_pct"]),
+            textcoords="offset points",
+            xytext=pps_offsets.get(pps_val, (6, 5)),
+            fontsize=8.5,
+        )
+
+    # Highlight shared baseline
+    base = df_fo[df_fo["fan_out"] == 5].iloc[0]
+    ax.scatter([base["mem_mb"]], [base["acc_1pct_pct"]], s=110, facecolors="none", edgecolors="black", linewidths=1.5, zorder=5)
+    ax.annotate(
+        "Baseline\n(k=9, F=5, pps=15)",
+        (base["mem_mb"], base["acc_1pct_pct"]),
+        textcoords="offset points",
+        xytext=(10, 8),
+        fontsize=8.5,
+        fontweight="bold",
+    )
+
+    ax.set_xlabel("Mida de l'índex en memòria (MB)")
+    ax.set_ylabel("Precisió amb FPR ≤ 1% (%)")
+    ax.set_title("Mida de l'índex vs. Precisió (FPR ≤ 1%) — Comparativa d'estratègies")
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="lower right", fontsize=9)
+    fig.tight_layout()
+    out_path = FIGURES_DIR / "comparison_mb_vs_accuracy_fpr1pct.png"
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
+
+
+def main():
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    df_all, out_scores_by_k = load_all_runs(min_songs=7000)
+
+    df_quant = build_curve(df_all, "quantization", "k", ascending=False)
+    df_fo = build_curve(df_all, "fan_out", "fan_out", ascending=True)
+    df_pps = build_curve(df_all, "peaks_per_sec", "peaks_per_sec", ascending=True)
+
+    print_strategy_tables("ESTRATÈGIA 1: Quantització (k)", df_quant, "k")
+    print_strategy_tables("ESTRATÈGIA 2a: Fan-out (F)", df_fo, "fan_out")
+    print_strategy_tables("ESTRATÈGIA 2b: Densitat de pics (peaks_per_sec)", df_pps, "peaks_per_sec")
+
+    key_fig_path = plot_combined_key_figure(df_quant, df_fo, df_pps)
+
+    # Quantization-specific figures (preserved)
     fig, ax = plt.subplots(figsize=(6.5, 4.5))
-    ax.plot(summary["mem_mb"], summary["acc_1pct_pct"], marker="o")
-    for _, r in summary.iterrows():
+    ax.plot(df_quant["mem_mb"], df_quant["acc_1pct_pct"], marker="o")
+    for _, r in df_quant.iterrows():
         ax.annotate(f"k={int(r['k'])}", (r["mem_mb"], r["acc_1pct_pct"]), textcoords="offset points", xytext=(6, 4))
     ax.set_xlabel("Index Memory Size (MB)")
     ax.set_ylabel("Accuracy at FPR ≤ 1% (%)")
@@ -94,11 +214,10 @@ def main():
     fig.savefig(FIGURES_DIR / "quant_mb_vs_accuracy_fpr1pct.png", dpi=150)
     plt.close(fig)
 
-    # 2) Figure: Matching Latency vs k (log y-axis)
     fig, ax = plt.subplots(figsize=(6.5, 4.5))
-    ax.plot(summary["k"], summary["match_ms"], marker="o")
+    ax.plot(df_quant["k"], df_quant["match_ms"], marker="o")
     ax.set_yscale("log")
-    ax.set_xticks(summary["k"])
+    ax.set_xticks(df_quant["k"])
     ax.invert_xaxis()
     ax.set_xlabel("k (frequency bits kept)")
     ax.set_ylabel("Mean Matching Latency (ms, log scale)")
@@ -108,24 +227,25 @@ def main():
     fig.savefig(FIGURES_DIR / "quant_match_latency_vs_k.png", dpi=150)
     plt.close(fig)
 
-    # 3) Figure: Out-of-DB Score Histograms for each k
-    ks = list(summary["k"])
-    fig, axes = plt.subplots(2, 3, figsize=(12, 7), sharex=False, sharey=True)
-    for ax, k in zip(axes.flat, ks):
-        scores = out_scores_by_k[k]
-        ax.hist(scores, bins=30, edgecolor="black", alpha=0.75)
-        ax.axvline(10, color="red", linestyle="--", linewidth=1.2, label="threshold=10")
-        ax.set_title(f"k = {k} (FPR@10 = {(scores >= 10).mean() * 100:.1f}%)")
-        ax.set_xlabel("Max Score (Out-of-DB)")
-        ax.set_ylabel("Queries")
-        ax.legend(fontsize=8)
-        ax.grid(True, alpha=0.2)
-    fig.suptitle("Out-of-Database Query Score Distribution by k")
-    fig.tight_layout()
-    fig.savefig(FIGURES_DIR / "quant_outdb_score_histograms.png", dpi=150)
-    plt.close(fig)
+    ks = [int(k) for k in df_quant["k"] if int(k) in out_scores_by_k]
+    if ks:
+        fig, axes = plt.subplots(2, 3, figsize=(12, 7), sharex=False, sharey=True)
+        for ax, k in zip(axes.flat, ks):
+            scores = out_scores_by_k[k]
+            ax.hist(scores, bins=30, edgecolor="black", alpha=0.75)
+            ax.axvline(10, color="red", linestyle="--", linewidth=1.2, label="threshold=10")
+            ax.set_title(f"k = {k} (FPR@10 = {(scores >= 10).mean() * 100:.1f}%)")
+            ax.set_xlabel("Max Score (Out-of-DB)")
+            ax.set_ylabel("Queries")
+            ax.legend(fontsize=8)
+            ax.grid(True, alpha=0.2)
+        fig.suptitle("Out-of-Database Query Score Distribution by k")
+        fig.tight_layout()
+        fig.savefig(FIGURES_DIR / "quant_outdb_score_histograms.png", dpi=150)
+        plt.close(fig)
 
-    print(f"\nFigures desades a: {FIGURES_DIR}")
+    print(f"\nFigura clau desada a: {key_fig_path}")
+    print(f"Totes les figures desades a: {FIGURES_DIR}")
 
 
 if __name__ == "__main__":
