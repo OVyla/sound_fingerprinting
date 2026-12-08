@@ -8,51 +8,66 @@ REPORTS_DIR = PROJECT_ROOT / "output" / "reports"
 FIGURES_DIR = PROJECT_ROOT / "output" / "figures"
 
 
-def metrics_at_max_fpr(df: pd.DataFrame, max_fpr: float = 0.01):
+def metrics_at_threshold(df: pd.DataFrame, thresh: int):
     in_db = df[df["ground_truth_id"].notna()]
+    out_db = df[df["ground_truth_id"].isna()]
+    fpr = float((out_db["score"] >= thresh).mean()) if len(out_db) else 0.0
+    acc = (
+        float(((in_db["top_candidate_id"] == in_db["ground_truth_id"]) & (in_db["score"] >= thresh)).mean())
+        if len(in_db) else 0.0
+    )
+    return fpr, acc
+
+
+def metrics_at_max_fpr(df: pd.DataFrame, max_fpr: float = 0.01):
     out_db = df[df["ground_truth_id"].isna()]
 
     max_score = int(df["score"].max())
     for thresh in range(1, max_score + 2):
         fpr = float((out_db["score"] >= thresh).mean())
         if fpr <= max_fpr:
-            acc = float(((in_db["top_candidate_id"] == in_db["ground_truth_id"]) & (in_db["score"] >= thresh)).mean())
+            _, acc = metrics_at_threshold(df, thresh)
             return thresh, fpr, acc
     return max_score + 1, 0.0, 0.0
 
 
-def load_all_runs(min_songs: int = 7000):
+def load_all_runs(min_songs: int = 1000, required_hop: int = 256):
     records = []
     out_scores_by_k = {}
 
-    for json_path in sorted(REPORTS_DIR.rglob("output_*.json")):
+    for json_path in sorted(REPORTS_DIR.glob("output_*.json")):
         data = json.loads(json_path.read_text(encoding="utf-8"))
         songs_indexed = data.get("dataset", {}).get("songs_indexed", 0)
         cfg = data.get("config", {})
         k = cfg.get("quant_bits_f")
-        csv_path = json_path.with_name(f"{json_path.stem}_dev.csv")
+        hop = cfg.get("hop_length")
+        csv_path = json_path.with_name(f"{json_path.stem}_all.csv")
 
-        if songs_indexed < min_songs or k is None or not csv_path.exists():
+        if songs_indexed < min_songs or hop != required_hop or k is None or not csv_path.exists():
             continue
 
         k = int(k)
         fan_out = int(cfg.get("fan_out", 5))
         pps = float(cfg.get("peaks_per_sec", 15.0))
-        exp = data.get("experiment")
-        if exp is None:
-            exp = "quantization"
+        exp = data.get("experiment", "quantization")
 
         m = data["metrics"]
         ev = data["evaluation"]["overall"]
 
         df = pd.read_csv(
             csv_path,
-            dtype={"ground_truth_id": str, "predicted_id": str, "top_candidate_id": str},
+            dtype={"song_id": str, "ground_truth_id": str, "predicted_id": str, "top_candidate_id": str},
         )
-        thresh_1pct, fpr_1pct, acc_1pct = metrics_at_max_fpr(df, max_fpr=0.01)
+        df_dev = df[df["split"] == "dev"]
+        df_test = df[df["split"] == "test"]
 
-        if exp == "quantization":
-            out_scores_by_k[k] = df.loc[df["ground_truth_id"].isna(), "score"].to_numpy()
+        # Calibrate threshold on dev (FPR <= 1%), evaluate on held-out test
+        thresh_1pct, _, _ = metrics_at_max_fpr(df_dev, max_fpr=0.01)
+        test_fpr_1pct, test_acc_1pct = metrics_at_threshold(df_test, thresh_1pct)
+        test_fpr_fix, test_acc_fix = metrics_at_threshold(df_test, 7)
+
+        if exp in ("quantization", "definitive_baseline"):
+            out_scores_by_k[k] = df_test.loc[df_test["ground_truth_id"].isna(), "score"].to_numpy()
 
         records.append({
             "file": json_path.name,
@@ -69,20 +84,19 @@ def load_all_runs(min_songs: int = 7000):
             "hashes_per_sec": m.get("hashes_per_sec"),
             "avg_fan_out": m.get("avg_fan_out"),
             "avg_postings_per_key": m.get("avg_postings_per_key"),
-            "match_ms": ev["mean_match_latency_ms"],
-            "acc_pct": ev["accuracy"] * 100.0,
-            "fpr_pct": ev["false_positive_rate"] * 100.0,
+            "match_ms": float(df_test["match_latency_ms"].mean()),
+            "acc_pct": test_acc_fix * 100.0,
+            "fpr_pct": test_fpr_fix * 100.0,
             "thresh_1pct": thresh_1pct,
-            "acc_1pct_pct": acc_1pct * 100.0,
-            "fpr_1pct_pct": fpr_1pct * 100.0,
+            "acc_1pct_pct": test_acc_1pct * 100.0,
+            "fpr_1pct_pct": test_fpr_1pct * 100.0,
         })
 
     return pd.DataFrame(records), out_scores_by_k
 
 
 def build_curve(df: pd.DataFrame, experiment: str, param_col: str, ascending: bool = True) -> pd.DataFrame:
-    sub = df[df["experiment"].isin([experiment, "baseline"])].copy()
-    # Keep latest run if baseline appears both in Strat1 (k=9) and output_3_baseline
+    sub = df[df["experiment"].isin([experiment, "definitive_baseline", "baseline"])].copy()
     sub = sub.sort_values("file").drop_duplicates(subset=[param_col], keep="last")
     return sub.sort_values(param_col, ascending=ascending).reset_index(drop=True)
 
@@ -90,13 +104,13 @@ def build_curve(df: pd.DataFrame, experiment: str, param_col: str, ascending: bo
 def print_strategy_tables(title: str, df_curve: pd.DataFrame, param_col: str):
     print(f"\n==================== {title} ====================")
     cols1 = [param_col, "unique_keys", "mem_mb", "disk_mb", "match_ms", "acc_pct", "fpr_pct"]
-    print("Taula 1 (llindar fix score >= 10):")
+    print("Taula 1 (llindar fix score >= 7, test):")
     print(df_curve[cols1].to_string(index=False, float_format=lambda x: f"{x:.2f}"))
 
     cols2 = [param_col, "mem_mb", "disk_mb", "thresh_1pct", "acc_1pct_pct", "fpr_1pct_pct"]
     if df_curve["real_peaks_per_sec"].notna().any():
         cols2 += ["real_peaks_per_sec", "hashes_per_sec", "avg_fan_out"]
-    print("\nTaula 2 (FPR <= 1%):")
+    print("\nTaula 2 (llindar calibrat a dev amb FPR <= 1%, avaluat a test):")
     print(df_curve[cols2].to_string(index=False, float_format=lambda x: f"{x:.2f}"))
 
 
@@ -189,7 +203,7 @@ def plot_combined_key_figure(df_quant: pd.DataFrame, df_fo: pd.DataFrame, df_pps
 
 def main():
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-    df_all, out_scores_by_k = load_all_runs(min_songs=7000)
+    df_all, out_scores_by_k = load_all_runs(min_songs=1000, required_hop=256)
 
     df_quant = build_curve(df_all, "quantization", "k", ascending=False)
     df_fo = build_curve(df_all, "fan_out", "fan_out", ascending=True)
@@ -233,8 +247,8 @@ def main():
         for ax, k in zip(axes.flat, ks):
             scores = out_scores_by_k[k]
             ax.hist(scores, bins=30, edgecolor="black", alpha=0.75)
-            ax.axvline(10, color="red", linestyle="--", linewidth=1.2, label="threshold=10")
-            ax.set_title(f"k = {k} (FPR@10 = {(scores >= 10).mean() * 100:.1f}%)")
+            ax.axvline(7, color="red", linestyle="--", linewidth=1.2, label="threshold=7")
+            ax.set_title(f"k = {k} (FPR@7 = {(scores >= 7).mean() * 100:.1f}%)")
             ax.set_xlabel("Max Score (Out-of-DB)")
             ax.set_ylabel("Queries")
             ax.legend(fontsize=8)

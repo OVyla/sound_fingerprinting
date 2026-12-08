@@ -1,0 +1,96 @@
+{
+    "timestamp": "20261208_152243",
+    "experiment": "fan_out",
+    "index_path": "/home/oriol/Documents/Computer_based_sound_production_lab/sound_fingerprinting/data/indices/index_1000_f9_p15_F3_hop256_dict.pkl",
+    "config": {
+        "n_fft": 1024,
+        "hop_length": 256,
+        "neighborhood_size": [
+            20,
+            20
+        ],
+        "amp_min_db": -60.0,
+        "peaks_per_sec": 15.0,
+        "fan_out": 3,
+        "dt_min": 1,
+        "dt_max": 100,
+        "df_max": null,
+        "bits_f": 9,
+        "bits_dt": 7,
+        "quant_bits_f": 9,
+        "offset_tolerance": 1,
+        "min_score_threshold": 0,
+        "index_type": "dict"
+    },
+    "dataset": {
+        "songs_indexed": 1000,
+        "failed_files": [],
+        "total_duration_sec": 29988.57,
+        "total_hours": 8.3302
+    },
+    "metrics": {
+        "elapsed_time_sec": 1.623,
+        "unique_keys": 657125,
+        "total_postings": 1051787,
+        "mem_size_mb": 165.1643,
+        "disk_size_mb": 14.8184,
+        "ram_mb": 140.7423,
+        "peak_ram_mb": 140.7423,
+        "disk_bytes_per_posting": 14.77,
+        "disk_mb_per_hour": 1.78,
+        "mem_bytes_per_posting": 164.66,
+        "mem_mb_per_hour": 19.83,
+        "real_peaks_per_sec": 11.8,
+        "hashes_per_sec": 35.07,
+        "avg_fan_out": 2.97,
+        "avg_postings_per_key": 1.6
+    },
+    "evaluation": {
+        "split": "all",
+        "min_score_threshold": 0,
+        "overall": {
+            "accuracy": 0.966,
+            "false_positive_rate": 1.0,
+            "mean_latency_ms": 6.678886944444444,
+            "mean_match_latency_ms": 0.6686308333333333
+        },
+        "by_condition": {
+            "5s_clean": {
+                "accuracy": 0.999,
+                "false_positive_rate": 1.0,
+                "mean_latency_ms": 4.6593075,
+                "mean_match_latency_ms": 0.5106041666666666
+            },
+            "5s_white_noise_0dB": {
+                "accuracy": 0.87,
+                "false_positive_rate": 1.0,
+                "mean_latency_ms": 4.309516666666667,
+                "mean_match_latency_ms": 0.41785666666666665
+            },
+            "5s_white_noise_10dB": {
+                "accuracy": 0.99,
+                "false_positive_rate": 1.0,
+                "mean_latency_ms": 4.413561666666666,
+                "mean_match_latency_ms": 0.4765824999999999
+            },
+            "10s_clean": {
+                "accuracy": 1.0,
+                "false_positive_rate": 1.0,
+                "mean_latency_ms": 8.964186666666668,
+                "mean_match_latency_ms": 0.9157258333333335
+            },
+            "10s_white_noise_0dB": {
+                "accuracy": 0.946,
+                "false_positive_rate": 1.0,
+                "mean_latency_ms": 8.812368333333334,
+                "mean_match_latency_ms": 0.8005908333333333
+            },
+            "10s_white_noise_10dB": {
+                "accuracy": 0.991,
+                "false_positive_rate": 1.0,
+                "mean_latency_ms": 8.914380833333333,
+                "mean_match_latency_ms": 0.890425
+            }
+        }
+    }
+}

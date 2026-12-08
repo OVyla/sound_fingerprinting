@@ -109,12 +109,15 @@ def main(
     peaks_per_sec: Optional[float] = 15.0,
     index_type: str = "dict",
     eval_split: str = "all",
+    threshold: int = 7,
     experiment: str = "baseline",
+    report_name: Optional[str] = None,
 ):
     cfg = dict(CONFIG)
     cfg["quant_bits_f"] = k
     cfg["fan_out"] = fan_out
     cfg["peaks_per_sec"] = float(peaks_per_sec) if peaks_per_sec is not None else None
+    cfg["min_score_threshold"] = threshold
     cfg["index_type"] = index_type
 
     if cfg["index_type"] != "dict":
@@ -240,10 +243,14 @@ def main(
 
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    n = len(list(REPORTS_DIR.glob("output_*.json"))) + 1
-    while (REPORTS_DIR / f"output_{n}_{experiment}.json").exists():
-        n += 1
-    report_path = REPORTS_DIR / f"output_{n}_{experiment}.json"
+    if report_name:
+        stem = report_name[:-5] if report_name.endswith(".json") else report_name
+        report_path = REPORTS_DIR / f"{stem}.json"
+    else:
+        n = len(list(REPORTS_DIR.glob("output_*.json"))) + 1
+        while (REPORTS_DIR / f"output_{n}_{experiment}.json").exists():
+            n += 1
+        report_path = REPORTS_DIR / f"output_{n}_{experiment}.json"
 
     report_data = {
         "timestamp": timestamp,
@@ -275,7 +282,7 @@ def main(
         }
     }
 
-    with open(report_path, "x", encoding="utf-8") as f:
+    with open(report_path, "w", encoding="utf-8") as f:
         json.dump(report_data, f, indent=4)
 
     print(f"\nSAVED AT: {report_path}\n\n\n")
@@ -320,7 +327,9 @@ if __name__ == "__main__":
     parser.add_argument("--peaks-per-sec", type=float, default=15.0, help="Peak density quota per second (or -1 for None).")
     parser.add_argument("--index-type", type=str, default="dict", help="Index backend type.")
     parser.add_argument("--split", type=str, default="all", choices=["all", "dev", "test"], help="Query split to evaluate.")
+    parser.add_argument("--threshold", type=int, default=7, help="Matcher min_score_threshold.")
     parser.add_argument("--experiment", type=str, default="baseline", help="Experiment name label.")
+    parser.add_argument("--report-name", type=str, default=None, help="Optional explicit report stem.")
     args = parser.parse_args()
 
     pps = None if args.peaks_per_sec < 0 else args.peaks_per_sec
@@ -332,5 +341,7 @@ if __name__ == "__main__":
         peaks_per_sec=pps,
         index_type=args.index_type,
         eval_split=args.split,
+        threshold=args.threshold,
         experiment=args.experiment,
+        report_name=args.report_name,
     )
