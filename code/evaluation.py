@@ -8,6 +8,7 @@ import soundfile as sf
 import json
 from audio import load_audio, slice_audio, add_noise
 from index import FingerprintIndex
+from compression_strategies import CompactArrayIndex
 from matcher import AudioMatcher
 
 
@@ -436,7 +437,10 @@ if __name__ == "__main__":
         all_queries = json.load(f)
 
     query_specs = all_queries if args.split == "all" else [q for q in all_queries if q["split"] == args.split]
-    index = FingerprintIndex.load(args.index)
+    if args.index.suffix == ".npz":
+        index = CompactArrayIndex.load(args.index)
+    else:
+        index = FingerprintIndex.load(args.index)
     matcher = AudioMatcher(min_score_threshold=args.threshold, offset_tolerance=args.offset_tolerance)
 
     df = evaluate_queries(

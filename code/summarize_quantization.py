@@ -49,6 +49,7 @@ def load_all_runs(min_songs: int = 1000, required_hop: int = 256):
         k = int(k)
         fan_out = int(cfg.get("fan_out", 5))
         pps = float(cfg.get("peaks_per_sec", 15.0))
+        index_type = str(cfg.get("index_type", "dict"))
         exp = data.get("experiment", "quantization")
 
         m = data["metrics"]
@@ -72,6 +73,7 @@ def load_all_runs(min_songs: int = 1000, required_hop: int = 256):
         records.append({
             "file": json_path.name,
             "experiment": exp,
+            "index_type": index_type,
             "k": k,
             "fan_out": fan_out,
             "peaks_per_sec": pps,
@@ -80,6 +82,9 @@ def load_all_runs(min_songs: int = 1000, required_hop: int = 256):
             "mem_mb": m["mem_size_mb"],
             "disk_mb": m["disk_size_mb"],
             "ram_mb": m["ram_mb"],
+            "peak_ram_mb": m.get("peak_ram_mb"),
+            "mem_bytes_per_posting": m.get("mem_bytes_per_posting"),
+            "disk_bytes_per_posting": m.get("disk_bytes_per_posting"),
             "real_peaks_per_sec": m.get("real_peaks_per_sec"),
             "hashes_per_sec": m.get("hashes_per_sec"),
             "avg_fan_out": m.get("avg_fan_out"),
@@ -114,7 +119,12 @@ def print_strategy_tables(title: str, df_curve: pd.DataFrame, param_col: str):
     print(df_curve[cols2].to_string(index=False, float_format=lambda x: f"{x:.2f}"))
 
 
-def plot_combined_key_figure(df_quant: pd.DataFrame, df_fo: pd.DataFrame, df_pps: pd.DataFrame):
+def plot_combined_key_figure(
+    df_quant: pd.DataFrame,
+    df_fo: pd.DataFrame,
+    df_pps: pd.DataFrame,
+    df_compact: pd.DataFrame | None = None,
+):
     fig, ax = plt.subplots(figsize=(8.5, 5.5))
 
     # 1) Quantization (k)
@@ -123,16 +133,18 @@ def plot_combined_key_figure(df_quant: pd.DataFrame, df_fo: pd.DataFrame, df_pps
         df_quant["acc_1pct_pct"],
         marker="o",
         linewidth=2,
-        label="Estratègia 1: Quantització freqüència (k)",
+        label="Strategy 1: Frequency Quantization (k)",
     )
+    k_offsets = {8: (6, -12), 7: (6, 6), 6: (-24, 7), 5: (6, -8), 4: (6, -4)}
     for _, r in df_quant.iterrows():
-        if int(r["k"]) == 9:
+        k_val = int(r["k"])
+        if k_val == 9:
             continue
         ax.annotate(
-            f"k={int(r['k'])}",
+            f"k={k_val}",
             (r["mem_mb"], r["acc_1pct_pct"]),
             textcoords="offset points",
-            xytext=(6, -10),
+            xytext=k_offsets.get(k_val, (6, -10)),
             fontsize=8.5,
         )
 
@@ -142,17 +154,18 @@ def plot_combined_key_figure(df_quant: pd.DataFrame, df_fo: pd.DataFrame, df_pps
         df_fo["acc_1pct_pct"],
         marker="s",
         linewidth=2,
-        label="Estratègia 2a: Fan-out (F)",
+        label="Strategy 2a: Fan-out (F)",
     )
+    fo_offsets = {1: (6, 5), 2: (6, 4), 3: (6, -11), 8: (-28, -12)}
     for _, r in df_fo.iterrows():
-        if int(r["fan_out"]) == 5:
+        fo_val = int(r["fan_out"])
+        if fo_val == 5:
             continue
-        offset = (6, 5) if int(r["fan_out"]) != 8 else (-28, -12)
         ax.annotate(
-            f"F={int(r['fan_out'])}",
+            f"F={fo_val}",
             (r["mem_mb"], r["acc_1pct_pct"]),
             textcoords="offset points",
-            xytext=offset,
+            xytext=fo_offsets.get(fo_val, (6, 5)),
             fontsize=8.5,
         )
 
@@ -162,9 +175,9 @@ def plot_combined_key_figure(df_quant: pd.DataFrame, df_fo: pd.DataFrame, df_pps
         df_pps["acc_1pct_pct"],
         marker="^",
         linewidth=2,
-        label="Estratègia 2b: Densitat de pics (pps)",
+        label="Strategy 2b: Peak Density (pps)",
     )
-    pps_offsets = {5.0: (6, 5), 10.0: (-18, 8), 20.0: (6, -4)}
+    pps_offsets = {5.0: (-36, 4), 10.0: (-18, 8), 20.0: (6, -4)}
     for _, r in df_pps.iterrows():
         pps_val = float(r["peaks_per_sec"])
         if pps_val == 15.0:
@@ -181,7 +194,7 @@ def plot_combined_key_figure(df_quant: pd.DataFrame, df_fo: pd.DataFrame, df_pps
     base = df_fo[df_fo["fan_out"] == 5].iloc[0]
     ax.scatter([base["mem_mb"]], [base["acc_1pct_pct"]], s=110, facecolors="none", edgecolors="black", linewidths=1.5, zorder=5)
     ax.annotate(
-        "Baseline\n(k=9, F=5, pps=15)",
+        "Baseline (dict)\n(k=9, F=5, pps=15)",
         (base["mem_mb"], base["acc_1pct_pct"]),
         textcoords="offset points",
         xytext=(10, 8),
@@ -189,9 +202,43 @@ def plot_combined_key_figure(df_quant: pd.DataFrame, df_fo: pd.DataFrame, df_pps
         fontweight="bold",
     )
 
-    ax.set_xlabel("Mida de l'índex en memòria (MB)")
-    ax.set_ylabel("Precisió amb FPR ≤ 1% (%)")
-    ax.set_title("Mida de l'índex vs. Precisió (FPR ≤ 1%) — Comparativa d'estratègies")
+    # 4) Strategy 3: CompactArrayIndex
+    if df_compact is not None and not df_compact.empty:
+        comp_rows = df_compact[df_compact["index_type"] == "compact"]
+        if not comp_rows.empty:
+            comp = comp_rows.iloc[-1]
+            ax.plot(
+                [base["mem_mb"], comp["mem_mb"]],
+                [base["acc_1pct_pct"], comp["acc_1pct_pct"]],
+                linestyle="--",
+                linewidth=1.5,
+                color="tab:red",
+                alpha=0.75,
+            )
+            ax.scatter(
+                [comp["mem_mb"]],
+                [comp["acc_1pct_pct"]],
+                marker="*",
+                s=180,
+                color="tab:red",
+                edgecolors="black",
+                linewidths=0.8,
+                zorder=6,
+                label="Strategy 3: Compact Arrays (lossless)",
+            )
+            ax.annotate(
+                f"Compact\n({comp['mem_mb']:.1f} MB, ×{base['mem_mb']/comp['mem_mb']:.0f})",
+                (comp["mem_mb"], comp["acc_1pct_pct"]),
+                textcoords="offset points",
+                xytext=(8, -24),
+                fontsize=8.5,
+                fontweight="bold",
+                color="tab:red",
+            )
+
+    ax.set_xlabel("Index Memory Size (MB)")
+    ax.set_ylabel("Accuracy at FPR ≤ 1% (%)")
+    ax.set_title("Index Memory Size vs. Accuracy (FPR ≤ 1%) — Strategy Comparison")
     ax.grid(True, alpha=0.3)
     ax.legend(loc="lower right", fontsize=9)
     fig.tight_layout()
@@ -208,12 +255,15 @@ def main():
     df_quant = build_curve(df_all, "quantization", "k", ascending=False)
     df_fo = build_curve(df_all, "fan_out", "fan_out", ascending=True)
     df_pps = build_curve(df_all, "peaks_per_sec", "peaks_per_sec", ascending=True)
+    df_compact = build_curve(df_all, "compact", "index_type", ascending=False)
 
     print_strategy_tables("ESTRATÈGIA 1: Quantització (k)", df_quant, "k")
     print_strategy_tables("ESTRATÈGIA 2a: Fan-out (F)", df_fo, "fan_out")
     print_strategy_tables("ESTRATÈGIA 2b: Densitat de pics (peaks_per_sec)", df_pps, "peaks_per_sec")
+    if len(df_compact) > 1:
+        print_strategy_tables("ESTRATÈGIA 3: Emmagatzematge compacte (index_type)", df_compact, "index_type")
 
-    key_fig_path = plot_combined_key_figure(df_quant, df_fo, df_pps)
+    key_fig_path = plot_combined_key_figure(df_quant, df_fo, df_pps, df_compact)
 
     # Quantization-specific figures (preserved)
     fig, ax = plt.subplots(figsize=(6.5, 4.5))
