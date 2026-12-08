@@ -9,21 +9,23 @@ from evaluation import (
     get_fma_path,
     generate_query_samples,
     evaluate_queries,
-    compute_metrics,
+    summarize_evaluation_df,
 )
 from pathlib import Path
+import argparse
 import tracemalloc
 import time
 import gc
 from datetime import datetime
 import json
 import pickle
-import random
+from typing import Optional
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 AUDIO_DIR = PROJECT_ROOT / "data" 
 FMA_SMALL = AUDIO_DIR / "raw" / "fma_small"
+SPLITS_DIR = AUDIO_DIR / "splits"
 INDICES_DIR = AUDIO_DIR / "indices"
 PEAKS_DIR = AUDIO_DIR / "peaks"
 REPORTS_DIR = PROJECT_ROOT / "output" / "reports"
@@ -32,19 +34,31 @@ QUERIES_DIR = AUDIO_DIR / "queries"
 
 CONFIG = {
     "n_fft": 1024,
-    "hop_length": 512,
+    "hop_length": 256,
     "neighborhood_size": (20, 20),
     "amp_min_db": -60.0,
     "peaks_per_sec": 15.0,
     
     "fan_out": 5,
     "dt_min": 1,
-    "dt_max": 50,
+    "dt_max": 100,
     "df_max": None,
     "bits_f": 9,
-    "bits_dt": 6,
+    "bits_dt": 7,
     "quant_bits_f": 9,
+    "offset_tolerance": 1,
+    "min_score_threshold": 7,
+    "index_type": "dict",
 }
+
+
+def build_index_filename(n_songs: int, config: dict) -> str:
+    pps = config["peaks_per_sec"]
+    pps_str = f"{pps:g}" if pps is not None else "none"
+    return (
+        f"index_{n_songs}_f{config['quant_bits_f']}"
+        f"_p{pps_str}_F{config['fan_out']}_hop{config['hop_length']}_{config['index_type']}.pkl"
+    )
 
 
 def audio_peaks(audio, sr, config):
@@ -88,39 +102,51 @@ def audio_hash(audio, sr, config):
 
 
 def main(
-    n_index: int = 7000,
+    n_index: int = 1000,
+    n_out_of_db: int = 200,
     k: int = 9,
     fan_out: int = 5,
-    peaks_per_sec: float = 15.0,
+    peaks_per_sec: Optional[float] = 15.0,
+    index_type: str = "dict",
+    eval_split: str = "all",
     experiment: str = "baseline",
 ):
-    CONFIG["quant_bits_f"] = k
-    CONFIG["fan_out"] = fan_out
-    CONFIG["peaks_per_sec"] = float(peaks_per_sec)
-    print(f"1 - Compute index (experiment={experiment}, k={k}, fan_out={fan_out}, peaks_per_sec={CONFIG['peaks_per_sec']})")
-    split_path = QUERIES_DIR / "dataset_split.json"
-    queries_path = QUERIES_DIR / "eval_queries.json"
+    cfg = dict(CONFIG)
+    cfg["quant_bits_f"] = k
+    cfg["fan_out"] = fan_out
+    cfg["peaks_per_sec"] = float(peaks_per_sec) if peaks_per_sec is not None else None
+    cfg["index_type"] = index_type
 
-    splits = create_or_load_dataset_split(FMA_SMALL, split_path, n_in_db=7000, random_seed=42)
+    if cfg["index_type"] != "dict":
+        raise NotImplementedError(f"index_type='{cfg['index_type']}' encara no està implementat.")
 
-    N_QUERY_SONGS = 500
+    print(
+        f"1 - Compute index (experiment={experiment}, k={k}, fan_out={fan_out}, "
+        f"peaks_per_sec={cfg['peaks_per_sec']}, index_type={cfg['index_type']})"
+    )
+    queries_path = QUERIES_DIR / "queries_1000_200.json"
+
+    splits = create_or_load_dataset_split(
+        FMA_SMALL, SPLITS_DIR, n_in_db=n_index, n_out_of_db=n_out_of_db, random_seed=42
+    )
+
     N_INDEX = n_index
-    EVAL_SPLIT = "dev"  # Canvia a "test" només per a l'avaluació final
 
     if not queries_path.exists():
         generate_query_samples(
-            in_db_ids=random.Random(42).sample(splits["in_db"], N_QUERY_SONGS),
-            out_of_db_ids=random.Random(42).sample(splits["out_of_db"], N_QUERY_SONGS),
+            in_db_ids=splits["in_db"],
+            out_of_db_ids=splits["out_of_db"],
             fma_dir=FMA_SMALL,
             save_path=queries_path,
         )
 
     audio_files = [get_fma_path(FMA_SMALL, sid) for sid in splits["in_db"][:N_INDEX]]
 
-    nh_f, nh_t = CONFIG["neighborhood_size"]
+    nh_f, nh_t = cfg["neighborhood_size"]
+    pps_tag = f"{cfg['peaks_per_sec']}" if cfg["peaks_per_sec"] is not None else "none"
     peaks_cache_path = PEAKS_DIR / (
-        f"peaks_n{len(audio_files)}_fft{CONFIG['n_fft']}_hop{CONFIG['hop_length']}"
-        f"_nh{nh_f}x{nh_t}_amp{CONFIG['amp_min_db']}_pps{CONFIG['peaks_per_sec']}.pkl"
+        f"peaks_global_n{len(audio_files)}_fft{cfg['n_fft']}_hop{cfg['hop_length']}"
+        f"_nh{nh_f}x{nh_t}_amp{cfg['amp_min_db']}_pps{pps_tag}.pkl"
     )
 
     if peaks_cache_path.exists():
@@ -137,10 +163,9 @@ def main(
             try:
                 audio, sr = load_audio(str(file))
                 duration_sec = len(audio) / sr
-                peaks = audio_peaks(audio, sr, CONFIG)
+                peaks = audio_peaks(audio, sr, cfg)
                 extracted_peaks.append((file.stem, peaks, duration_sec))
                 total_duration_sec += duration_sec
-                print(f"{file.name} -> pics: {len(peaks)}")
 
             except Exception as e:
                 failed_files.append((file.name, str(e)))
@@ -155,7 +180,7 @@ def main(
     t_start = time.perf_counter()
 
     extracted_data = [
-        (track_name, peaks_to_hashes(peaks, CONFIG), duration_sec)
+        (track_name, peaks_to_hashes(peaks, cfg), duration_sec)
         for track_name, peaks, duration_sec in extracted_peaks
     ]
     total_peaks = sum(len(peaks) for _, peaks, _ in extracted_peaks)
@@ -176,7 +201,7 @@ def main(
     gc.collect()
         
     INDICES_DIR.mkdir(parents=True, exist_ok=True)
-    index_path = INDICES_DIR / f"index_{len(audio_files)}_songs.pkl"
+    index_path = INDICES_DIR / build_index_filename(len(audio_files), cfg)
     index.save(index_path)
 
     disc_memory = index_path.stat().st_size
@@ -223,7 +248,8 @@ def main(
     report_data = {
         "timestamp": timestamp,
         "experiment": experiment,
-        "config": CONFIG,
+        "index_path": str(index_path),
+        "config": cfg,
         "dataset": {
             "songs_indexed": len(audio_files) - len(failed_files),
             "failed_files": [name for name, _ in failed_files],
@@ -254,49 +280,57 @@ def main(
 
     print(f"\nSAVED AT: {report_path}\n\n\n")
 
-    print(f"\nEVALUATION ({EVAL_SPLIT})")
+    print(f"\nEVALUATION ({eval_split})")
     with open(queries_path, "r", encoding="utf-8") as f:
         all_queries = json.load(f)
 
-    matcher = AudioMatcher(min_score_threshold=10)
+    query_specs = all_queries if eval_split == "all" else [q for q in all_queries if q["split"] == eval_split]
+    matcher = AudioMatcher(
+        min_score_threshold=cfg["min_score_threshold"],
+        offset_tolerance=cfg["offset_tolerance"],
+    )
     df_test = evaluate_queries(
-        query_specs=[q for q in all_queries if q["split"] == EVAL_SPLIT],
+        query_specs=query_specs,
         fma_dir=FMA_SMALL,
         index=index,
         matcher=matcher,
         hash_fn=audio_hash,
-        config=CONFIG,
-        save_csv_path=report_path.with_name(f"{report_path.stem}_{EVAL_SPLIT}.csv"),
+        config=cfg,
+        save_csv_path=report_path.with_name(f"{report_path.stem}_{eval_split}.csv"),
     )
     print(df_test[["query_id", "ground_truth_id", "predicted_id", "score", "duration_sec", "condition", "snr_db", "latency_ms"]])
+    eval_summary = summarize_evaluation_df(df_test)
     report_data["evaluation"] = {
-        "split": EVAL_SPLIT,
+        "split": eval_split,
         "min_score_threshold": matcher.min_score_threshold,
-        "overall": compute_metrics(df_test.to_dict("records")),
-        "by_condition": {
-            f"{dur:g}s_{cond}" + ("" if cond == "clean" else f"_{snr:g}dB"): compute_metrics(group.to_dict("records"))
-            for (dur, cond, snr), group in df_test.groupby(["duration_sec", "condition", "snr_db"], dropna=False)
-        },
+        **eval_summary,
     }
     print(json.dumps(report_data["evaluation"], indent=4))
 
     with open(report_path, "w", encoding="utf-8") as f:
         json.dump(report_data, f, indent=4)
 
-        
+
 if __name__ == "__main__":
-    experiments = [
-        # Baseline 
-        (5, 15.0, "baseline"),
-        # A: fan_out (peaks_per_sec=15.0, k=9)
-        (1, 15.0, "fan_out"),
-        (2, 15.0, "fan_out"),
-        (3, 15.0, "fan_out"),
-        (8, 15.0, "fan_out"),
-        # B: peaks_per_sec (fan_out=5, k=9)
-        (5, 5.0, "peaks_per_sec"),
-        (5, 10.0, "peaks_per_sec"),
-        (5, 20.0, "peaks_per_sec"),
-    ]
-    for fan_out, peaks_per_sec, experiment in experiments:
-        main(fan_out=fan_out, peaks_per_sec=peaks_per_sec, experiment=experiment)
+    parser = argparse.ArgumentParser(description="Build fingerprint index and evaluate a configuration.")
+    parser.add_argument("--n-index", type=int, default=1000)
+    parser.add_argument("--n-out", type=int, default=200)
+    parser.add_argument("--k", type=int, default=9, help="Frequency quantization bits.")
+    parser.add_argument("--fan-out", type=int, default=5, help="Target zone fan-out.")
+    parser.add_argument("--peaks-per-sec", type=float, default=15.0, help="Peak density quota per second (or -1 for None).")
+    parser.add_argument("--index-type", type=str, default="dict", help="Index backend type.")
+    parser.add_argument("--split", type=str, default="all", choices=["all", "dev", "test"], help="Query split to evaluate.")
+    parser.add_argument("--experiment", type=str, default="baseline", help="Experiment name label.")
+    args = parser.parse_args()
+
+    pps = None if args.peaks_per_sec < 0 else args.peaks_per_sec
+    main(
+        n_index=args.n_index,
+        n_out_of_db=args.n_out,
+        k=args.k,
+        fan_out=args.fan_out,
+        peaks_per_sec=pps,
+        index_type=args.index_type,
+        eval_split=args.split,
+        experiment=args.experiment,
+    )

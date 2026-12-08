@@ -18,8 +18,9 @@ class MatchResult:
 
 class AudioMatcher:
 
-    def __init__(self, min_score_threshold: int = 10) -> None:
+    def __init__(self, min_score_threshold: int = 10, offset_tolerance: int = 0) -> None:
         self.min_score_threshold = min_score_threshold
+        self.offset_tolerance = offset_tolerance
 
     def match(self, query_hashes: List[Tuple[int, int]], index: FingerprintIndex) -> MatchResult:
         """
@@ -60,7 +61,19 @@ class AudioMatcher:
 
 
         for song_id, dt_counts in histograms.items():
-            best_dt, peak_votes = max(dt_counts.items(), key=lambda x: x[1])
+            if self.offset_tolerance > 0:
+                best_dt = None
+                peak_votes = -1
+                for dt in dt_counts:
+                    votes = sum(
+                        dt_counts.get(dt + d, 0)
+                        for d in range(-self.offset_tolerance, self.offset_tolerance + 1)
+                    )
+                    if votes > peak_votes:
+                        peak_votes = votes
+                        best_dt = dt
+            else:
+                best_dt, peak_votes = max(dt_counts.items(), key=lambda x: x[1])
 
             all_scores[song_id] = peak_votes
             best_offsets[song_id] = best_dt

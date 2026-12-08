@@ -17,18 +17,29 @@ def get_fma_path(fma_dir: Path, song_id: str) -> Path:
     """Reconstrueix la ruta d'una pista FMA a partir del seu song_id (ex. '000002' -> fma_dir/000/000002.mp3)."""
     return fma_dir / song_id[:3] / f"{song_id}.mp3"
 
-def create_or_load_dataset_split(fma_dir: Path, split_path: Path, n_in_db: int = 7000, random_seed: int = 42) -> Dict[str, List[str]]:
+def create_or_load_dataset_split(
+    fma_dir: Path,
+    split_dir: Path,
+    n_in_db: int = 1000,
+    n_out_of_db: int = 200,
+    random_seed: int = 42,
+) -> Dict[str, List[str]]:
+    """Load fixed indexed/out-of-index song ID lists, or create them once."""
+    indexed_path = split_dir / "indexed.txt"
+    out_path = split_dir / "out_of_index.txt"
 
-    
-    if split_path.exists():
-        with open(split_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if data.get("n_in_db") != n_in_db or data.get("random_seed") != random_seed:
-            raise ValueError(
-                f"Partició existent a {split_path} té n_in_db={data.get('n_in_db')}, "
-                f"seed={data.get('random_seed')}, però has demanat n_in_db={n_in_db}, seed={random_seed}."
-            )
-        return data
+    if indexed_path.exists() and out_path.exists():
+        with open(indexed_path, "r", encoding="utf-8") as f:
+            in_db = [line.strip() for line in f if line.strip()]
+        with open(out_path, "r", encoding="utf-8") as f:
+            out_of_db = [line.strip() for line in f if line.strip()]
+        return {
+            "n_in_db": len(in_db),
+            "n_out_of_db": len(out_of_db),
+            "random_seed": random_seed,
+            "in_db": in_db,
+            "out_of_db": out_of_db,
+        }
 
     # Filtrem els corruptes i qualsevol fitxer il·legible o massa curt (< 10s)
     valid_ids = []
@@ -41,32 +52,40 @@ def create_or_load_dataset_split(fma_dir: Path, split_path: Path, n_in_db: int =
         except Exception:
             continue
 
+    if len(valid_ids) < n_in_db + n_out_of_db:
+        raise ValueError(
+            f"Només hi ha {len(valid_ids)} pistes vàlides; en calen {n_in_db + n_out_of_db}."
+        )
+
     rng = np.random.default_rng(random_seed)
     rng.shuffle(valid_ids)
 
-    split_data = {
-        "n_in_db": n_in_db,
+    in_db = sorted(valid_ids[:n_in_db])
+    out_of_db = sorted(valid_ids[n_in_db : n_in_db + n_out_of_db])
+
+    split_dir.mkdir(parents=True, exist_ok=True)
+    with open(indexed_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(in_db) + "\n")
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(out_of_db) + "\n")
+
+    return {
+        "n_in_db": len(in_db),
+        "n_out_of_db": len(out_of_db),
         "random_seed": random_seed,
-        "in_db": sorted(valid_ids[:n_in_db]),
-        "out_of_db": sorted(valid_ids[n_in_db:]),
+        "in_db": in_db,
+        "out_of_db": out_of_db,
     }
-
-    split_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(split_path, "w", encoding="utf-8") as f:
-        json.dump(split_data, f, indent=2)
-
-    return split_data
 
 
 def generate_query_samples(
     in_db_ids: List[str],
     out_of_db_ids: List[str],
     fma_dir: Path,
-    durations: List[float] = [3.0, 5.0, 10.0],
+    durations: List[float] = [5.0, 10.0],
     conditions: List[Tuple[str, Optional[float]]] = [
         ("clean", None),
         ("white_noise", 10.0),
-        ("white_noise", 5.0),
         ("white_noise", 0.0),
     ],
     queries_per_track: int = 1,
@@ -330,3 +349,116 @@ def plot_tradeoff_curve(
     if save_path:
         plt.savefig(save_path, dpi=300)
     plt.close()
+
+
+def summarize_evaluation_df(df: pd.DataFrame) -> Dict[str, Any]:
+    """Compute overall and per-condition metrics from an evaluation DataFrame."""
+    return {
+        "overall": compute_metrics(df.to_dict("records")),
+        "by_condition": {
+            f"{dur:g}s_{cond}" + ("" if cond == "clean" else f"_{snr:g}dB"): compute_metrics(group.to_dict("records"))
+            for (dur, cond, snr), group in df.groupby(["duration_sec", "condition", "snr_db"], dropna=False)
+        },
+    }
+
+
+def compute_metrics_from_csv(csv_path: Path) -> Dict[str, Any]:
+    """Load an evaluation CSV and compute overall and per-condition metrics."""
+    df = pd.read_csv(csv_path, dtype={"song_id": str, "ground_truth_id": str, "predicted_id": str, "top_candidate_id": str})
+    return summarize_evaluation_df(df)
+
+
+if __name__ == "__main__":
+    import argparse
+    from constellation import compute_spectrogram, extract_peaks
+    from hashing import generate_hashes
+
+    parser = argparse.ArgumentParser(description="Evaluate a saved fingerprint index against a fixed query set.")
+    parser.add_argument("--index", type=Path, required=True, help="Path to saved index .pkl file.")
+    parser.add_argument("--queries", type=Path, default=Path("data/queries/queries_1000_200.json"), help="Path to query specs JSON.")
+    parser.add_argument("--fma-dir", type=Path, default=Path("data/raw/fma_small"), help="Path to FMA audio root.")
+    parser.add_argument("--split", type=str, default="all", choices=["all", "dev", "test"], help="Query split to evaluate.")
+    parser.add_argument("--threshold", type=int, default=7, help="Matcher min_score_threshold.")
+    parser.add_argument("--offset-tolerance", type=int, default=1, help="Matcher offset histogram tolerance.")
+    parser.add_argument("--config", type=Path, default=None, help="Optional JSON file containing experiment config.")
+    parser.add_argument("--out-csv", type=Path, required=True, help="Output CSV path for per-query results.")
+    parser.add_argument("--out-json", type=Path, required=True, help="Output JSON path for summary metrics and config.")
+    args = parser.parse_args()
+
+    default_config = {
+        "n_fft": 1024,
+        "hop_length": 256,
+        "neighborhood_size": (20, 20),
+        "amp_min_db": -60.0,
+        "peaks_per_sec": 15.0,
+        "fan_out": 5,
+        "dt_min": 1,
+        "dt_max": 100,
+        "df_max": None,
+        "bits_f": 9,
+        "bits_dt": 7,
+        "quant_bits_f": 9,
+        "offset_tolerance": 1,
+        "min_score_threshold": 7,
+        "index_type": "dict",
+    }
+    if args.config is not None:
+        with open(args.config, "r", encoding="utf-8") as f:
+            loaded_cfg = json.load(f)
+        config = loaded_cfg.get("config", loaded_cfg)
+    else:
+        config = default_config
+
+    def _hash_fn(audio_arr, sr, cfg):
+        spec, _, _ = compute_spectrogram(audio_arr, sr, n_fft=cfg["n_fft"], hop_length=cfg["hop_length"])
+        peaks = extract_peaks(
+            spec,
+            neighborhood_size=tuple(cfg["neighborhood_size"]),
+            amp_min_db=cfg["amp_min_db"],
+            peaks_per_sec=cfg["peaks_per_sec"],
+            sr=sr,
+            n_fft=cfg["n_fft"],
+            hop_length=cfg["hop_length"],
+        )
+        hashes = generate_hashes(
+            peaks=peaks,
+            fan_out=cfg["fan_out"],
+            dt_min=cfg["dt_min"],
+            dt_max=cfg["dt_max"],
+            df_max=cfg["df_max"],
+            bits_f=cfg["bits_f"],
+            bits_dt=cfg["bits_dt"],
+            k=cfg["quant_bits_f"],
+        )
+        return hashes, len(peaks)
+
+    with open(args.queries, "r", encoding="utf-8") as f:
+        all_queries = json.load(f)
+
+    query_specs = all_queries if args.split == "all" else [q for q in all_queries if q["split"] == args.split]
+    index = FingerprintIndex.load(args.index)
+    matcher = AudioMatcher(min_score_threshold=args.threshold, offset_tolerance=args.offset_tolerance)
+
+    df = evaluate_queries(
+        query_specs=query_specs,
+        fma_dir=args.fma_dir,
+        index=index,
+        matcher=matcher,
+        hash_fn=_hash_fn,
+        config=config,
+        save_csv_path=args.out_csv,
+    )
+    summary = summarize_evaluation_df(df)
+    payload = {
+        "index_path": str(args.index),
+        "queries_path": str(args.queries),
+        "split": args.split,
+        "min_score_threshold": args.threshold,
+        "config": config,
+        "evaluation": summary,
+    }
+    args.out_json.parent.mkdir(parents=True, exist_ok=True)
+    with open(args.out_json, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=4)
+
+    print(json.dumps(summary["overall"], indent=4))

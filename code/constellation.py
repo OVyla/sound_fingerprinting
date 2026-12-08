@@ -74,21 +74,23 @@ def extract_peaks(spectrogram: np.ndarray, neighborhood_size: Tuple[int, int] = 
     peaks_per_band_win = max(1, int(round(peaks_per_sec / num_bands))) if peaks_per_sec is not None else None
     n_frames = spectrogram.shape[1]
 
+    # 2. Detecció global de màxims locals sobre tot l'espectrograma
+    local_max = maximum_filter(spectrogram, neighborhood_size)
+    is_local_max = (spectrogram == local_max)
+    if amp_min_db is not None:
+        is_local_max = is_local_max & (spectrogram >= amp_min_db)
+
     all_peaks = []
 
-    # 2. Detecció i selecció independent per a cada banda
+    # 3. Repartiment de la quota per bandes i finestres d'1 segon
     for i in range(num_bands):
         b_start, b_end = bins[i], bins[i + 1]
-        sub_spec = spectrogram[b_start:b_end, :]
-
-        local_max = maximum_filter(sub_spec, neighborhood_size)
-        is_local_max = (sub_spec == local_max)
-        if amp_min_db is not None:
-            is_local_max = is_local_max & (sub_spec >= amp_min_db)
+        band_mask = is_local_max[b_start:b_end, :]
+        band_spec = spectrogram[b_start:b_end, :]
 
         kept_f, kept_t = [], []
         for t_start in range(0, n_frames, frames_per_sec):
-            win_mask = is_local_max[:, t_start : t_start + frames_per_sec]
+            win_mask = band_mask[:, t_start : t_start + frames_per_sec]
             if win_mask.size == 0:
                 continue
 
@@ -97,7 +99,7 @@ def extract_peaks(spectrogram: np.ndarray, neighborhood_size: Tuple[int, int] = 
 
             # Aplicar quota per finestra si està activada
             if peaks_per_band_win is not None and len(w_f) > peaks_per_band_win:
-                amplitudes = sub_spec[w_f, w_t]
+                amplitudes = band_spec[w_f, w_t]
                 top_indices = np.argsort(amplitudes)[::-1][:peaks_per_band_win]
                 w_f, w_t = w_f[top_indices], w_t[top_indices]
 
