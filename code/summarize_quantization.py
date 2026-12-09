@@ -63,7 +63,7 @@ def load_all_runs(min_songs: int = 1000, required_hop: int = 256):
         df_test = df[df["split"] == "test"]
 
         # Calibrate threshold on dev (FPR <= 1%), evaluate on held-out test
-        thresh_1pct, _, _ = metrics_at_max_fpr(df_dev, max_fpr=0.01)
+        thresh_1pct, dev_fpr_1pct, dev_acc_1pct = metrics_at_max_fpr(df_dev, max_fpr=0.01)
         test_fpr_1pct, test_acc_1pct = metrics_at_threshold(df_test, thresh_1pct)
         test_fpr_fix, test_acc_fix = metrics_at_threshold(df_test, 7)
 
@@ -93,6 +93,8 @@ def load_all_runs(min_songs: int = 1000, required_hop: int = 256):
             "acc_pct": test_acc_fix * 100.0,
             "fpr_pct": test_fpr_fix * 100.0,
             "thresh_1pct": thresh_1pct,
+            "dev_acc_1pct_pct": dev_acc_1pct * 100.0,
+            "dev_fpr_1pct_pct": dev_fpr_1pct * 100.0,
             "acc_1pct_pct": test_acc_1pct * 100.0,
             "fpr_1pct_pct": test_fpr_1pct * 100.0,
         })
@@ -124,8 +126,9 @@ def plot_combined_key_figure(
     df_fo: pd.DataFrame,
     df_pps: pd.DataFrame,
     df_compact: pd.DataFrame | None = None,
+    df_comb_pps: pd.DataFrame | None = None,
 ):
-    fig, ax = plt.subplots(figsize=(8.5, 5.5))
+    fig, ax = plt.subplots(figsize=(8.8, 5.6))
 
     # 1) Quantization (k)
     ax.plot(
@@ -227,13 +230,39 @@ def plot_combined_key_figure(
                 label="Strategy 3: Compact Arrays (lossless)",
             )
             ax.annotate(
-                f"Compact\n({comp['mem_mb']:.1f} MB, ×{base['mem_mb']/comp['mem_mb']:.0f})",
+                f"Compact (pps=15)\n({comp['mem_mb']:.1f} MB, ×{base['mem_mb']/comp['mem_mb']:.0f})",
                 (comp["mem_mb"], comp["acc_1pct_pct"]),
                 textcoords="offset points",
-                xytext=(8, -24),
+                xytext=(10, 2),
                 fontsize=8.5,
                 fontweight="bold",
                 color="tab:red",
+            )
+
+    # 5) Combined Strategy 2b + 3: Compact + Peak Density (pps = 5, 10, 15)
+    if df_comb_pps is not None and len(df_comb_pps) > 1:
+        ax.plot(
+            df_comb_pps["mem_mb"],
+            df_comb_pps["acc_1pct_pct"],
+            marker="D",
+            linewidth=2.2,
+            color="tab:purple",
+            zorder=5,
+            label="Combined (2b + 3): Compact + Peak Density",
+        )
+        comb_offsets = {10.0: (10, -20), 5.0: (10, -24)}
+        for _, r in df_comb_pps.iterrows():
+            pps_val = float(r["peaks_per_sec"])
+            if pps_val == 15.0:
+                continue
+            ax.annotate(
+                f"Compact (pps={int(pps_val)})\n({r['mem_mb']:.1f} MB, ×{base['mem_mb']/r['mem_mb']:.0f})",
+                (r["mem_mb"], r["acc_1pct_pct"]),
+                textcoords="offset points",
+                xytext=comb_offsets.get(pps_val, (8, -6)),
+                fontsize=8.5,
+                fontweight="bold",
+                color="tab:purple",
             )
 
     ax.set_xlabel("Index Memory Size (MB)")
@@ -257,13 +286,25 @@ def main():
     df_pps = build_curve(df_all, "peaks_per_sec", "peaks_per_sec", ascending=True)
     df_compact = build_curve(df_all, "compact", "index_type", ascending=False)
 
+    df_comb_pps = df_all[
+        (df_all["index_type"] == "compact") & (df_all["k"] == 9) & (df_all["fan_out"] == 5)
+    ].copy()
+    df_comb_pps = (
+        df_comb_pps.sort_values("file")
+        .drop_duplicates(subset=["peaks_per_sec"], keep="last")
+        .sort_values("peaks_per_sec", ascending=True)
+        .reset_index(drop=True)
+    )
+
     print_strategy_tables("ESTRATÈGIA 1: Quantització (k)", df_quant, "k")
     print_strategy_tables("ESTRATÈGIA 2a: Fan-out (F)", df_fo, "fan_out")
     print_strategy_tables("ESTRATÈGIA 2b: Densitat de pics (peaks_per_sec)", df_pps, "peaks_per_sec")
     if len(df_compact) > 1:
         print_strategy_tables("ESTRATÈGIA 3: Emmagatzematge compacte (index_type)", df_compact, "index_type")
+    if len(df_comb_pps) > 1:
+        print_strategy_tables("COMBINACIÓ (2b + 3): Compact + Densitat de pics (pps)", df_comb_pps, "peaks_per_sec")
 
-    key_fig_path = plot_combined_key_figure(df_quant, df_fo, df_pps, df_compact)
+    key_fig_path = plot_combined_key_figure(df_quant, df_fo, df_pps, df_compact, df_comb_pps)
 
     # Quantization-specific figures (preserved)
     fig, ax = plt.subplots(figsize=(6.5, 4.5))
