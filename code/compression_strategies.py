@@ -7,7 +7,7 @@ Fingerprint compression strategies:
 3. Compact array-based storage (replacing Python dict/list pointer overhead with contiguous arrays).
 """
 
-from typing import Dict, Iterable, List, Tuple, Any, Optional
+from typing import Dict, List, Tuple, Any, Optional
 from pathlib import Path
 import json
 import sys
@@ -158,69 +158,6 @@ class CompactArrayIndex:
 
         order = np.argsort(hashes, kind="stable")
 
-        self.hashes = hashes[order]
-        del hashes
-        self.song_ids = song_ids[order]
-        del song_ids
-        self.times = times[order]
-        del times, order
-
-    def build_from_entries(
-        self,
-        entries: Iterable[Tuple[int, Any, int]],
-        metadata: Optional[dict] = None,
-    ) -> None:
-        """
-        Build contiguous sorted arrays from (hash_val, song_id, time_offset) tuples.
-
-        Parameters
-        ----------
-        entries : Iterable[Tuple[int, Any, int]]
-            All database entries (song_id may be str like '000534' or int).
-        metadata : Optional[dict], default=None
-            Mapping of song_id to metadata.
-        """
-        self.hashes = None
-        self.song_ids = None
-        self.times = None
-        self.idx_to_song = []
-        self.song_to_idx = {}
-        self.song_metadata = dict(metadata) if metadata is not None else {}
-        self._h_chunks.clear()
-        self._s_chunks.clear()
-        self._t_chunks.clear()
-
-        for sid, meta in list(self.song_metadata.items()):
-            self._register_song(sid, metadata=meta)
-
-        entries_list = entries if isinstance(entries, list) else list(entries)
-        n = len(entries_list)
-        if n == 0:
-            self.finalize()
-            return
-
-        hashes = np.empty(n, dtype=np.uint32)
-        song_ids = np.empty(n, dtype=np.uint16)
-        times = np.empty(n, dtype=np.uint16)
-
-        max_u32 = self.MAX_UINT32
-        max_u16 = self.MAX_UINT16
-        register_song = self._register_song
-        song_to_idx = self.song_to_idx
-
-        for i, (h_val, sid, t_val) in enumerate(entries_list):
-            if h_val < 0 or h_val > max_u32:
-                raise ValueError(f"Hash value {h_val} out of uint32 range.")
-            if t_val < 0 or t_val > max_u16:
-                raise ValueError(f"Time offset {t_val} out of uint16 range.")
-            s_idx = song_to_idx.get(sid)
-            if s_idx is None:
-                s_idx = register_song(sid)
-            hashes[i] = h_val
-            song_ids[i] = s_idx
-            times[i] = t_val
-
-        order = np.argsort(hashes, kind="stable")
         self.hashes = hashes[order]
         del hashes
         self.song_ids = song_ids[order]
@@ -413,12 +350,13 @@ if __name__ == "__main__":
         result = quantize_frequency_bin(freq_bin, k, original_bits=9)
         assert result == expected, f"({freq_bin}, {k}): {expected}, {result}"
 
-    # Self-test CompactArrayIndex (both build_from_entries and add_song + finalize)
+    # Self-test CompactArrayIndex (add_song + finalize)
     idx = CompactArrayIndex()
-    idx.build_from_entries(
-        [(5512, "000534", 35), (1021, "000012", 140), (1021, "000407", 88), (3307, "000088", 612)],
-        metadata={"000534": {"duration": 30.0}},
-    )
+    idx.add_song("000534", [(5512, 35)], metadata={"duration": 30.0})
+    idx.add_song("000012", [(1021, 140)])
+    idx.add_song("000407", [(1021, 88)])
+    idx.add_song("000088", [(3307, 612)])
+    idx.finalize()
     assert idx.lookup(1021) == [("000012", 140), ("000407", 88)]
     assert idx.lookup(3307) == [("000088", 612)]
     assert idx.lookup(5512) == [("000534", 35)]
