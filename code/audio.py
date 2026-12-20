@@ -115,14 +115,14 @@ def add_noise(audio: np.ndarray, snr_db: float, noise_type: str = "white_noise",
 if __name__ == "__main__":
     print("audio.py")
 
-
-    carpeta= Path("/home/oriol/Documents/Computer_based_sound_production_lab/sound_fingerprinting/data/raw/fma_small/000")
+    ROOT = Path(__file__).resolve().parent.parent
+    carpeta = ROOT / "data/raw/fma_small/000"
 
     for element in carpeta.iterdir():
         audio, sr = load_audio(element)
         print(f"{element.name}: {audio.shape} - {sr}")
 
-    audio, sr = load_audio("/home/oriol/Documents/Computer_based_sound_production_lab/sound_fingerprinting/data/raw/fma_small/000/000002.mp3")
+    audio, sr = load_audio(carpeta / "000002.mp3")
     print(f"Original audio length: {audio[0].size}")
 
     audio3 = slice_audio(audio, sr, 0, 3)
@@ -134,8 +134,9 @@ if __name__ == "__main__":
     print(f"Trimmed audio 10 sec length: {audio10.size}")
 
     audio_noise = add_noise(audio, 10.0, "white_noise")
-    sd.play(audio_noise, sr)
-    sd.wait()
+    if sd is not None:
+        sd.play(audio_noise, sr)
+        sd.wait()
 
 
 

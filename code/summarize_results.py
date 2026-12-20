@@ -160,7 +160,7 @@ def plot_main_comparison(base, df_quant, df_fo, df_pps, df_compact, df_comb):
 
     # 1. Quantization (k)
     ax.plot(df_quant["mem_mb"], df_quant["test_acc"], marker="o", lw=2, label="Strategy 1: Frequency Quantization (k)")
-    k_pos = {8: (6, -12), 7: (-8, 7), 6: (-24, 7), 5: (6, -8), 4: (6, -4)}
+    k_pos = {8: (-12, -14), 7: (-8, 7), 6: (-24, 7), 5: (6, -8), 4: (6, -4)}
     for _, r in df_quant.iterrows():
         if r["k"] != 9:
             ax.annotate(f"k={int(r['k'])}", (r["mem_mb"], r["test_acc"]),
@@ -176,7 +176,7 @@ def plot_main_comparison(base, df_quant, df_fo, df_pps, df_compact, df_comb):
 
     # 2b. Peak density (pps)
     ax.plot(df_pps["mem_mb"], df_pps["test_acc"], marker="^", lw=2, label="Strategy 2b: Peak Density (pps)")
-    pps_pos = {5: (-36, 4), 10: (-30, 6), 20: (6, -4)}
+    pps_pos = {5: (-36, 4), 10: (-42, 11), 20: (6, -4)}
     for _, r in df_pps.iterrows():
         if r["peaks_per_sec"] != 15.0:
             p = int(r["peaks_per_sec"])
@@ -186,7 +186,7 @@ def plot_main_comparison(base, df_quant, df_fo, df_pps, df_compact, df_comb):
     # Punt baseline compartit
     ax.scatter([base["mem_mb"]], [base["test_acc"]], s=110, facecolors="none", edgecolors="black", lw=1.5, zorder=5)
     ax.annotate("Baseline (dict)\n(k=9, F=5, pps=15)", (base["mem_mb"], base["test_acc"]),
-                textcoords="offset points", xytext=(-32, 10), fontsize=8.5, fontweight="bold")
+                textcoords="offset points", xytext=(-45, 16), fontsize=8.5, fontweight="bold")
 
     # 3. Compact arrays
     comp_rows = df_compact[df_compact["index_type"] == "compact"]
@@ -221,7 +221,7 @@ def plot_main_comparison(base, df_quant, df_fo, df_pps, df_compact, df_comb):
     ax.set_xticks(xticks)
     ax.set_xticklabels([str(t) for t in xticks])
     ax.set_xlim(4.2, 650)
-    ax.set_ylim(72.5, 97.2)
+    ax.set_ylim(72.5, 97.6)
 
     ax.set_xlabel("Index Memory Size (MB, log scale)")
     ax.set_ylabel("Accuracy at FPR ≤ 1% (%)")

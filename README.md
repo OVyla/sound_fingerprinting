@@ -26,7 +26,7 @@ This project implements a Shazam-like audio fingerprinting system (Wang, 2003) e
 
 ## Setup and Usage
 
-1. Place the FMA Small audio folders (`000/`, `001/`, ...) under `data/raw/fma_small/`.
+1. Download `fma_small.zip` from the [FMA repository (`mdeff/fma`)](https://github.com/mdeff/fma) and extract the audio folders (`000/`, `001/`, ...) under `data/raw/fma_small/`.
 2. Create a virtual environment and install dependencies:
 
 ```bash
@@ -35,11 +35,13 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-3. Reproduce all experiments, tables (`output/reports/`), and figures (`output/figures/`):
+3. Reproduce all experiments, tables, and figures:
 
 ```bash
 ./run_experiments.sh
 ```
+
+The final summary table is written to `output/reports/summary_results.md` (and `.csv`), and all plots are saved in `output/figures/`.
 
 Or run a single configuration manually:
 
