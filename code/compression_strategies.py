@@ -1,12 +1,3 @@
-"""
-compression.py
-==============
-Fingerprint compression strategies:
-1. Coarser frequency quantization (testing hash collision trade-offs).
-2. Reduced peak density and fan-out (shortening posting lists).
-3. Compact array-based storage (replacing Python dict/list pointer overhead with contiguous arrays).
-"""
-
 from typing import Dict, List, Tuple, Any, Optional
 from pathlib import Path
 import json
@@ -18,27 +9,17 @@ def quantize_frequency_bin(freq_bin: int, num_bits_kept: int, original_bits: int
     """
     Quantizes a frequency bin by keeping the `num_bits_kept` most significant bits.
 
-    Precondition:
-        0 <= freq_bin < (1 << original_bits). Not checked at runtime for
-        performance, as this function is called millions of times. If `freq_bin`
-        exceeds this range (e.g., 512 with original_bits=9), the output will
-        overflow `num_bits_kept` bits (returning >= 2^num_bits_kept).
-    
 
-    Parameters
-    ----------
-    freq_bin : int
-        Original frequency bin index.
-    num_bits_kept : int
-        Number of most significant bits to keep (e.g., 6 or 8 instead of 10).
-    original_bits : int, default=9
-        Original bit allocation for frequency.
+    Param: 
+        freq_bin : Original frequency bin index.
+        num_bits_kept : Number of most significant bits to keep
+        original_bits : Original bit allocation for frequency.
 
-    Returns
-    -------
-    quantized_bin : int
-        Coarser frequency bin representation.
+    Ret
+    quantized_bin 
     """
+
+
     if num_bits_kept <= 0 or num_bits_kept > original_bits:
         raise ValueError(f"num_bits_kept ({num_bits_kept}) must be >= 1 anmd <= than {original_bits}.")
     
@@ -52,17 +33,13 @@ def quantize_frequency_bin(freq_bin: int, num_bits_kept: int, original_bits: int
 
 class CompactArrayIndex:
     """
-    Array-based inverted index replacement to eliminate Python dictionary
-    and object pointer overhead.
+    Array replacement to eliminate Python dictionary
 
-    Stores all entries in three flat, contiguous NumPy arrays sorted by hash:
+    Stores all entries in three NumPy arrays sorted by hash:
     - hashes: np.ndarray (uint32, 4 bytes)
     - song_ids: np.ndarray (uint16, 2 bytes)
     - times: np.ndarray (uint16, 2 bytes)
 
-    Maps external song identifiers (e.g. '000534') to compact uint16 indices
-    (0..N-1) via `song_to_idx` and `idx_to_song`, and locates posting ranges
-    with binary search (`searchsorted`).
     """
 
     MAX_UINT32 = (1 << 32) - 1
@@ -76,7 +53,6 @@ class CompactArrayIndex:
         self.song_to_idx: Dict[Any, int] = {}
         self.song_metadata: Dict[Any, dict] = {}
 
-        # Incremental per-song chunks to avoid building a huge Python tuple list
         self._h_chunks: List[np.ndarray] = []
         self._s_chunks: List[np.ndarray] = []
         self._t_chunks: List[np.ndarray] = []
@@ -84,12 +60,13 @@ class CompactArrayIndex:
     def _register_song(self, song_id: Any, metadata: Optional[dict] = None) -> int:
         if song_id in self.song_to_idx:
             song_idx = self.song_to_idx[song_id]
+
         else:
             song_idx = len(self.idx_to_song)
             if song_idx > self.MAX_UINT16:
-                raise ValueError(
-                    f"CompactArrayIndex (uint16) supports at most {self.MAX_UINT16 + 1} songs."
-                )
+                raise ValueError(f"Maxim {self.MAX_UINT16 + 1} songs")
+
+            
             self.song_to_idx[song_id] = song_idx
             self.idx_to_song.append(song_id)
 
@@ -98,27 +75,26 @@ class CompactArrayIndex:
 
         return song_idx
 
-    def add_song(
-        self,
-        song_id: Any,
-        hashes: List[Tuple[int, int]],
-        metadata: Optional[dict] = None,
-    ) -> None:
+    def add_song(self, song_id: Any, hashes: List[Tuple[int, int]], metadata: Optional[dict] = None) -> None:
         """
-        Add a single song's (hash_val, t1) pairs as compact NumPy chunks.
-        Call `finalize()` after adding all songs to concatenate and sort once.
+        Add a single song (hash_val, t1) pairs as NumPy chunks.
         """
-        # If index was already finalized, move existing arrays back to chunks
+
         if self.hashes is not None:
+
             if len(self.hashes) > 0:
                 self._h_chunks.append(self.hashes)
                 self._s_chunks.append(self.song_ids)
                 self._t_chunks.append(self.times)
+
+
             self.hashes = None
             self.song_ids = None
             self.times = None
 
         song_idx = self._register_song(song_id, metadata=metadata)
+
+        
         if not hashes:
             return
 
@@ -126,7 +102,8 @@ class CompactArrayIndex:
         h_col = pairs[:, 0]
         t_col = pairs[:, 1]
 
-        if int(h_col.min()) < 0 or int(h_col.max()) > self.MAX_UINT32:
+
+        if int(h_col.min()) < 0 or int(h_col.max()) > self.MAX_UINT32:  # check for silent overflows 32 ans 16
             raise ValueError("Hash value out of uint32 range [0, 2^32 - 1].")
         if int(t_col.min()) < 0 or int(t_col.max()) > self.MAX_UINT16:
             raise ValueError("Time offset t1 out of uint16 range [0, 65535].")
@@ -137,9 +114,9 @@ class CompactArrayIndex:
 
     def finalize(self) -> None:
         """
-        Concatenate accumulated song chunks and sort all three arrays by hash
-        (using a stable sort to preserve exact song/posting insertion order).
+        ADD accumulated song chunks and sort all three arrays by hash
         """
+
         if not self._h_chunks:
             if self.hashes is None:
                 self.hashes = np.empty(0, dtype=np.uint32)
@@ -147,16 +124,21 @@ class CompactArrayIndex:
                 self.times = np.empty(0, dtype=np.uint16)
             return
 
+
         hashes = np.concatenate(self._h_chunks)
         self._h_chunks.clear()
 
+
         song_ids = np.concatenate(self._s_chunks)
         self._s_chunks.clear()
+
 
         times = np.concatenate(self._t_chunks)
         self._t_chunks.clear()
 
         order = np.argsort(hashes, kind="stable")
+
+
 
         self.hashes = hashes[order]
         del hashes
@@ -165,56 +147,53 @@ class CompactArrayIndex:
         self.times = times[order]
         del times, order
 
+
     def lookup(self, hash_val: int) -> List[Tuple[Any, int]]:
         """
-        Look up postings using binary search (`searchsorted`).
+        Para:
+        - hash_val : Hash to query.
 
-        Parameters
-        ----------
-        hash_val : int
-            Hash value to query.
-
-        Returns
-        -------
-        postings : List[Tuple[Any, int]]
-            List of (song_id, time_offset) tuples with original song IDs and Python ints.
+        Ret:
+        - postings : List of (song_id, time_offset) tuples
         """
         if self._h_chunks:
             self.finalize()
+
 
         if self.hashes is None or len(self.hashes) == 0:
             return []
         if hash_val < 0 or hash_val > self.MAX_UINT32:
             return []
+        
 
-        # Cast query scalar to uint32 so NumPy does not upcast the 1.75M uint32 array to int64
         qv = np.uint32(hash_val)
         start = int(self.hashes.searchsorted(qv, side="left"))
         if start >= len(self.hashes) or self.hashes[start] != qv:
             return []
 
+
         end = int(self.hashes.searchsorted(qv, side="right"))
         idx_to_song = self.idx_to_song
-        return [
-            (idx_to_song[sid], t)
-            for sid, t in zip(
-                self.song_ids[start:end].tolist(),
-                self.times[start:end].tolist(),
-            )
-        ]
+
+
+        return [(idx_to_song[sid], t) for sid, t in zip(self.song_ids[start:end].tolist(), self.times[start:end].tolist())]
 
     @property
     def total_postings(self) -> int:
+
         if self._h_chunks:
             self.finalize()
         return 0 if self.hashes is None else int(len(self.hashes))
 
+
     @property
     def unique_keys(self) -> int:
+
         if self._h_chunks:
             self.finalize()
         if self.hashes is None or len(self.hashes) == 0:
             return 0
+        
         return int(1 + np.count_nonzero(self.hashes[1:] != self.hashes[:-1]))
 
     def get_arrays_size_bytes(self) -> int:
@@ -225,17 +204,13 @@ class CompactArrayIndex:
             self.finalize()
         if self.hashes is None:
             return 0
+        
         return int(self.hashes.nbytes + self.song_ids.nbytes + self.times.nbytes)
 
     def get_size_bytes(self, include_metadata: bool = True) -> int:
         """
-        Calculate the memory footprint of the index in bytes.
+        Calculate the memory of the index in bytes.
 
-        When `include_metadata=True` (default), uses the exact same recursive
-        `sys.getsizeof` criterion as `FingerprintIndex.get_size_bytes()`, counting
-        the three NumPy arrays (headers + buffers), the song-ID mapping structures,
-        and `song_metadata`. When `include_metadata=False`, returns only the sum
-        of `.nbytes` of the three NumPy arrays.
         """
         if self._h_chunks:
             self.finalize()
@@ -243,14 +218,7 @@ class CompactArrayIndex:
             return self.get_arrays_size_bytes()
 
         seen = set()
-        stack = [
-            self.hashes,
-            self.song_ids,
-            self.times,
-            self.idx_to_song,
-            self.song_to_idx,
-            self.song_metadata,
-        ]
+        stack = [self.hashes, self.song_ids, self.times, self.idx_to_song, self.song_to_idx, self.song_metadata]
         total_size = 0
 
         while stack:
@@ -263,7 +231,6 @@ class CompactArrayIndex:
             seen.add(obj_id)
 
             if isinstance(obj, np.ndarray):
-                # Views (e.g. arrays loaded from .npz) report only header size in sys.getsizeof
                 if obj.base is None:
                     total_size += sys.getsizeof(obj)
                 else:
@@ -279,16 +246,6 @@ class CompactArrayIndex:
         return total_size
 
     def save(self, file_path: str | Path, compressed: bool = True) -> None:
-        """
-        Save compact index to disk in NumPy `.npz` format (compressed or uncompressed).
-
-        Parameters
-        ----------
-        file_path : str or Path
-            Target file path.
-        compressed : bool, default=True
-            If True, uses `np.savez_compressed`; otherwise uses `np.savez`.
-        """
         if self._h_chunks:
             self.finalize()
         if self.hashes is None:
@@ -304,40 +261,27 @@ class CompactArrayIndex:
             }
         )
         saver = np.savez_compressed if compressed else np.savez
+
         with open(path, "wb") as f:
-            saver(
-                f,
-                hashes=self.hashes,
-                song_ids=self.song_ids,
-                times=self.times,
-                meta_json=np.array(meta_payload),
-            )
+            saver(f,hashes=self.hashes, song_ids=self.song_ids, times=self.times, meta_json=np.array(meta_payload)          )
 
     @classmethod
     def load(cls, file_path: str | Path) -> "CompactArrayIndex":
-        """
-        Load compact index from disk.
-
-        Parameters
-        ----------
-        file_path : str or Path
-            Path to `.npz` index file.
-
-        Returns
-        -------
-        index : CompactArrayIndex
-            Loaded compact index.
-        """
         instance = cls()
+
+        
         with np.load(file_path, allow_pickle=False) as data:
             instance.hashes = np.asarray(data["hashes"], dtype=np.uint32)
             instance.song_ids = np.asarray(data["song_ids"], dtype=np.uint16)
             instance.times = np.asarray(data["times"], dtype=np.uint16)
             meta_payload = json.loads(str(data["meta_json"].item()))
 
+
         instance.idx_to_song = list(meta_payload["idx_to_song"])
         instance.song_to_idx = {sid: idx for idx, sid in enumerate(instance.idx_to_song)}
         instance.song_metadata = dict(meta_payload["song_metadata_items"])
+
+
         return instance
 
 
@@ -350,7 +294,6 @@ if __name__ == "__main__":
         result = quantize_frequency_bin(freq_bin, k, original_bits=9)
         assert result == expected, f"({freq_bin}, {k}): {expected}, {result}"
 
-    # Self-test CompactArrayIndex (add_song + finalize)
     idx = CompactArrayIndex()
     idx.add_song("000534", [(5512, 35)], metadata={"duration": 30.0})
     idx.add_song("000012", [(1021, 140)])
@@ -364,4 +307,4 @@ if __name__ == "__main__":
     assert idx.total_postings == 4
     assert idx.unique_keys == 3
     assert idx.get_arrays_size_bytes() == 4 * 8
-    print("CompactArrayIndex self-tests OK! Raw arrays bytes:", idx.get_arrays_size_bytes(), "Total bytes:", idx.get_size_bytes())
+    print(" arrays bytes:", idx.get_arrays_size_bytes(), "Total bytes:", idx.get_size_bytes())

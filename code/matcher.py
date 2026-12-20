@@ -1,7 +1,6 @@
 from typing import List, Tuple, Dict, Any, Optional
 from collections import defaultdict
 from dataclasses import dataclass
-import numpy as np
 
 from index import FingerprintIndex
 
@@ -95,40 +94,3 @@ class AudioMatcher:
 
 
         return MatchResult(None, top_score, None, confidence, all_scores)
-
-
-
-
-
-    def compute_offset_histogram(self, query_hashes: List[Tuple[int, int]], index: FingerprintIndex, target_song_id: Any) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        Helper to compute the offset histogram for a specific song ID.
-
-        Param:
-            query_hashes : List[Tuple[int, int]]
-            index : FingerprintIndex
-            target_song_id : Any
-
-        Ret.
-            counts : np.ndarray
-            offsets : np.ndarray (t_ref - t_query)
-        """
-
-        dt_counts = defaultdict(int)
-
-        for hash_val, t_query in query_hashes:
-            for song_id, t_ref in index.lookup(hash_val):
-                if song_id == target_song_id:
-                    dt_counts[t_ref - t_query] += 1
-
-        if not dt_counts:
-            return np.array([], dtype=int), np.array([], dtype=int)
-
-
-
-        offsets = np.array(sorted(dt_counts.keys()), dtype=int)
-        counts = np.array([dt_counts[dt] for dt in offsets], dtype=int)
-
-
-
-        return counts, offsets

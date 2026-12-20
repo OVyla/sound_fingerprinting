@@ -46,41 +46,6 @@ def pack_hash(f1: int, f2: int, dt: int, bits_f: int = 10, bits_dt: int = 10) ->
     return f1_move | f2_move | dt_clean
 
 
-
-
-
-
-
-
-
-
-
-def unpack_hash(hash_val: int, bits_f: int = 10, bits_dt: int = 10) -> Tuple[int, int, int]:
-    """
-    Unpack an integer hash back into (f1, f2, dt).
-
-    Param
-        hash_val : int
-        bits_f : int, default=10
-        bits_dt : int, default=10
-    
-    Ret
-        (f1, f2, dt) : Tuple[int, int, int]
-    """
-
-
-
-    mask_f = (1 << bits_f) - 1
-    mask_dt = (1 << bits_dt) - 1
-
-    dt = hash_val & mask_dt
-    f2 = (hash_val >> bits_dt) & mask_f
-    f1 = (hash_val >> (bits_f + bits_dt)) & mask_f
-
-    return (f1, f2, dt)
-    
-
-
 def generate_hashes(peaks: List[Tuple[int, int]], fan_out: int = 5, dt_min: int = 1, dt_max: int = 50, df_max: Optional[int] = None, bits_f: int = 9, bits_dt: int = 6, k: Optional[int] = None) -> List[Tuple[int, int]]:
     """
     Pair each anchor peak with up to `fan_out` subsequent peaks within a target zone,

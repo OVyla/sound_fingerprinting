@@ -103,18 +103,8 @@ def audio_hash(audio, sr, config):
     return hashes, len(peaks)
 
 
-def main(
-    n_index: int = 1000,
-    n_out_of_db: int = 200,
-    k: int = 9,
-    fan_out: int = 5,
-    peaks_per_sec: Optional[float] = 15.0,
-    index_type: str = "dict",
-    eval_split: str = "all",
-    threshold: int = 7,
-    experiment: str = "baseline",
-    report_name: Optional[str] = None,
-):
+def main(n_index: int = 1000, n_out_of_db: int = 200, k: int = 9, fan_out: int = 5, peaks_per_sec: Optional[float] = 15.0, index_type: str = "dict", eval_split: str = "all", threshold: int = 7, experiment: str = "baseline", report_name: Optional[str] = None):
+    
     cfg = dict(CONFIG)
     cfg["quant_bits_f"] = k
     cfg["fan_out"] = fan_out
@@ -122,18 +112,16 @@ def main(
     cfg["min_score_threshold"] = threshold
     cfg["index_type"] = index_type
 
+
     if cfg["index_type"] not in ("dict", "compact", "compact_uncompressed"):
         raise NotImplementedError(f"index_type='{cfg['index_type']}' encara no està implementat.")
 
     print(
-        f"1 - Compute index (experiment={experiment}, k={k}, fan_out={fan_out}, "
-        f"peaks_per_sec={cfg['peaks_per_sec']}, index_type={cfg['index_type']})"
-    )
+        f"1: Compute index (experiment={experiment}, k={k}, fan_out={fan_out}, "
+        f"peaks_per_sec={cfg['peaks_per_sec']}, index_type={cfg['index_type']})")
     queries_path = QUERIES_DIR / "queries_1000_200.json"
 
-    splits = create_or_load_dataset_split(
-        FMA_SMALL, SPLITS_DIR, n_in_db=n_index, n_out_of_db=n_out_of_db, random_seed=42
-    )
+    splits = create_or_load_dataset_split(FMA_SMALL, SPLITS_DIR, n_in_db=n_index, n_out_of_db=n_out_of_db, random_seed=42)
 
     N_INDEX = n_index
 
@@ -181,7 +169,6 @@ def main(
             pickle.dump((extracted_peaks, failed_files), f)
         print(f"Saved peaks cache: {peaks_cache_path} ({len(extracted_peaks)} songs)")
 
-    # Measure hashing + index construction (excludes MP3 loading / spectrogram cache)
     t_start = time.perf_counter()
 
     extracted_data = [
@@ -192,7 +179,6 @@ def main(
     del extracted_peaks
     gc.collect()
 
-    # Fase 2: Construcció de l'índex aïllada amb tracemalloc
     tracemalloc.start()
     if cfg["index_type"] == "dict":
         index = FingerprintIndex()

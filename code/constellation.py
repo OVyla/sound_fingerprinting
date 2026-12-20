@@ -61,20 +61,17 @@ def extract_peaks(spectrogram: np.ndarray, neighborhood_size: Tuple[int, int] = 
         hop_length : int, default=512 (number of audio samples between STFT columns)
 
     Ret:
-        peaks : List[Tuple[int, int]] (List of (freq_idx, time_idx) coordinates)
+        peaks : (List of (freq_idx, time_idx) coordinates)
     """
 
-    # 1. Bandes en bins (la primera comença a 100 Hz per ignorar DC/brunzits)
     band_edges_hz = [100, 250, 500, 1000, 2000, 4000]
     bins = [int(f * n_fft / sr) for f in band_edges_hz]
     num_bands = len(bins) - 1
 
-    # Quota de pics per cada banda i finestra d'1 segon
     frames_per_sec = max(1, int(round(sr / hop_length)))
     peaks_per_band_win = max(1, int(round(peaks_per_sec / num_bands))) if peaks_per_sec is not None else None
     n_frames = spectrogram.shape[1]
 
-    # 2. Detecció global de màxims locals sobre tot l'espectrograma
     local_max = maximum_filter(spectrogram, neighborhood_size)
     is_local_max = (spectrogram == local_max)
     if amp_min_db is not None:
@@ -82,11 +79,11 @@ def extract_peaks(spectrogram: np.ndarray, neighborhood_size: Tuple[int, int] = 
 
     all_peaks = []
 
-    # 3. Repartiment de la quota per bandes i finestres d'1 segon
     for i in range(num_bands):
         b_start, b_end = bins[i], bins[i + 1]
         band_mask = is_local_max[b_start:b_end, :]
         band_spec = spectrogram[b_start:b_end, :]
+
 
         kept_f, kept_t = [], []
         for t_start in range(0, n_frames, frames_per_sec):
@@ -95,9 +92,9 @@ def extract_peaks(spectrogram: np.ndarray, neighborhood_size: Tuple[int, int] = 
                 continue
 
             w_f, w_t = np.where(win_mask)
-            w_t = w_t + t_start  # Recuperar índex temporal global
+            w_t = w_t + t_start 
 
-            # Aplicar quota per finestra si està activada
+
             if peaks_per_band_win is not None and len(w_f) > peaks_per_band_win:
                 amplitudes = band_spec[w_f, w_t]
                 top_indices = np.argsort(amplitudes)[::-1][:peaks_per_band_win]
@@ -109,7 +106,6 @@ def extract_peaks(spectrogram: np.ndarray, neighborhood_size: Tuple[int, int] = 
         f_idx = np.concatenate(kept_f) if kept_f else np.array([], dtype=int)
         t_idx = np.concatenate(kept_t) if kept_t else np.array([], dtype=int)
 
-        # Guardar coordenades recuperant la fila original (f_idx + b_start)
         for f, t in zip(f_idx + b_start, t_idx):
             all_peaks.append((int(f), int(t)))
 
@@ -171,7 +167,6 @@ if __name__ == "__main__":
 
     fig, ax = plt.subplots(figsize=(3.5, 2.3))
 
-    # Espectrograma amb més contrast i eix de freqüència logarítmic
     vmin, vmax = np.percentile(spectrogram, [5, 99.5])
     ax.pcolormesh(times, freqs, spectrogram, shading="auto", cmap="Greys",
                   vmin=vmin, vmax=vmax, rasterized=True)
@@ -181,11 +176,10 @@ if __name__ == "__main__":
     ax.set_yticklabels(["100", "250", "500", "1k", "2k", "4k"])
     ax.minorticks_off()
 
-    # Pics
+    
     f_idx, t_idx = zip(*peaks)
     ax.scatter(times[list(t_idx)], freqs[list(f_idx)], c="red", s=6, marker="x", linewidths=0.6)
 
-    # Vores de les bandes
     for edge in [100, 250, 500, 1000, 2000]:
         ax.axhline(edge, color="tab:blue", ls="--", lw=0.6)
 
@@ -194,4 +188,3 @@ if __name__ == "__main__":
     ax.tick_params(labelsize=7)
     fig.tight_layout()
     fig.savefig(OUT / "constellation.pdf", dpi=300)
-    print(f"Saved: {OUT / 'constellation.pdf'}")

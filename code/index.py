@@ -8,14 +8,14 @@ import numpy as np
 
 class FingerprintIndex:
     """
-    Standard Inverted Index for audio fingerprints.
+    Inverted Index for audio fingerprints.
 
     Maps:
         hash_value -> [(song_id, anchor_time_t1), ...]
     """
 
     def __init__(self) -> None:
-        # Default dictionary storing posting lists: hash -> list of (song_id, t1)
+        # hash -> list of (song_id, t1)
         self.table: Dict[int, List[Tuple[Any, int]]] = defaultdict(list)
         self.song_metadata: Dict[Any, dict] = {}
 
@@ -83,6 +83,8 @@ class FingerprintIndex:
 
         return total_size
 
+
+
     def save(self, file_path: str | Path) -> None:
         """
         Serialize index to disk.
@@ -96,6 +98,7 @@ class FingerprintIndex:
         }
         with open(path, "wb") as f:
             pickle.dump(payload, f)
+
 
     @classmethod
     def load(cls, file_path: str | Path) -> "FingerprintIndex":
@@ -132,7 +135,7 @@ if __name__ == "__main__":
     test_path = Path("data/indices/test.pkl")
     index.save(test_path)
     print()
-    print(f"Saved index to {test_path} ({test_path.stat().st_size} serialized bytes)")
+    print(f" {test_path} ({test_path.stat().st_size})")
 
     loaded = FingerprintIndex.load(test_path)
 

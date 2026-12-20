@@ -1,59 +1,49 @@
 # Music Fingerprint Compression: How Small Can a Fingerprint Be?
 
-**Autor:** Oriol Vilà i Sànchez (70099737)  
-**Institució:** Faculty of Computer and Information Science – University of Ljubljana  
-**Assignatura:** Computer-based sound production lab  
+Oriol Vilà i Sànchez (70099737)  
+Computer-based Sound Production Lab — Faculty of Computer and Information Science, University of Ljubljana
 
----
+## Overview
 
-## 🎯 Descripció del Projecte
+This project implements a Shazam-like audio fingerprinting system (Wang, 2003) evaluated on 1,000 tracks from the `fma_small` dataset (plus 200 out-of-database tracks), and tests three ways to reduce the memory footprint of the index:
 
-Aquest projecte investiga el compromís (*trade-off*) entre la **mida de memòria de l'índex de fingerprints** i el **rendiment d'identificació d'àudio**, avaluant fins a quin punt es poden comprimir les representacions mantenint la precisió en entorns amb soroll.
+1. **Frequency quantization (`k`)**: keeping fewer bits per frequency bin.
+2. **Graph sparsification (`F`, `peaks_per_sec`)**: reducing target-zone fan-out and peak density.
+3. **Compact array storage (`CompactArrayIndex`)**: replacing the Python `dict` index with sorted `uint32`/`uint16` NumPy arrays searched via binary search.
 
-El sistema base implementa l'algorisme de referència d'Avery Wang (Shazam, 2003) i compara tres estratègies de compressió:
-1. **Quantització de freqüència més grollera:** Reducció de bits de freqüència per analitzar l'efecte de les col·lisions de hash.
-2. **Menor densitat de pics i fan-out ($F$):** Restricció del nombre de parelles per reduir la longitud de les posting lists.
-3. **Emmagatzematge en arrays contigus:** Substitució del diccionari de Python per estructures planes de NumPy per reduir l'overhead de punters en memòria.
+## Project Structure
 
-Documentació de referència: [`documents/70099737_Oriol_Vilà.pdf`](file:///home/oriol/Documents/Computer_based_sound_production_lab/sound_fingerprinting/documents/70099737_Oriol_Vilà.pdf).
+- `code/audio.py` — audio loading, resampling to 8 kHz, slicing, and noise mixing.
+- `code/constellation.py` — STFT spectrogram and 2D local peak extraction.
+- `code/hashing.py` — landmark pairing and bit-packed hashes.
+- `code/index.py` — baseline Python dictionary inverted index.
+- `code/compression_strategies.py` — frequency quantization and `CompactArrayIndex`.
+- `code/matcher.py` — offset-histogram voting matcher.
+- `code/evaluation.py` — dataset split, reproducible query generation, and evaluation metrics.
+- `code/main.py` — builds an index and evaluates a given configuration.
+- `code/summarize_results.py` — calibrates thresholds (`FPR <= 1%` on `dev`) and generates summary tables and plots.
+- `run_experiments.sh` — runs all experiments and generates all figures.
 
----
+## Setup and Usage
 
-## 📂 Estructura del Repositori
-
-```text
-sound_fingerprinting/
-├── AGENTS.md                 # Normes de tutoria didàctica per als agents IA
-├── README.md                 # Documentació del projecte
-├── requirements.txt          # Llibreries necessàries
-├── .gitignore                # Fitxers ignorats per git
-├── .venv/                    # Entorn virtual de Python
-├── code/                     # Tots els scripts de Python del projecte
-│   ├── main.py               # Script principal per provar el pipeline
-│   ├── audio.py              # Càrrega d'àudio, resampleig a 8kHz, talls i soroll
-│   ├── constellation.py      # Espectrograma i extracció de pics 2D
-│   ├── hashing.py            # Parelles de pics i empaquetament de hash de Wang
-│   ├── index.py              # Índex invertit estàndard (hash -> cançó, temps)
-│   ├── matcher.py            # Identificació per coherència temporal (histograma dt)
-│   ├── compression_strategies.py # Estratègies de compressió
-│   └── evaluation.py         # Mètriques d'avaluació i gràfiques
-├── documents/
-│   └── 70099737_Oriol_Vilà.pdf
-├── data/                     # Cançons d'àudio i fragments
-└── output/                   # Gràfiques i resultats generats
-```
-
----
-
-## 🚀 Instal·lació i Execució
-
-Amb l'entorn virtual activat:
+1. Place the FMA Small audio folders (`000/`, `001/`, ...) under `data/raw/fma_small/`.
+2. Create a virtual environment and install dependencies:
 
 ```bash
-# Activar l'entorn virtual
+python3 -m venv .venv
 source .venv/bin/activate
-
-# Executar el programa principal
-python code/main.py
+pip install -r requirements.txt
 ```
 
+3. Reproduce all experiments, tables (`output/reports/`), and figures (`output/figures/`):
+
+```bash
+./run_experiments.sh
+```
+
+Or run a single configuration manually:
+
+```bash
+python code/main.py --k 9 --fan-out 5 --peaks-per-sec 5 --index-type compact
+python code/summarize_results.py
+```
